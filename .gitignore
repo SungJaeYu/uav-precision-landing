@@ -1,0 +1,36 @@
+# Local project files
+/AGENTS.md
+*.local.md
+
+# Build directories and caches
+/build/
+/build-*/
+/cmake-build-*/
+/.cache/
+
+# CMake and Ninja generated files
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+compile_commands.json
+build.ninja
+rules.ninja
+.ninja_deps
+.ninja_log
+
+# Compiler and linker output
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.dSYM/
+/landing_demo
+
+# macOS
+.DS_Store
