@@ -7,6 +7,8 @@
 /build-*/
 /cmake-build-*/
 /.cache/
+__pycache__/
+*.py[cod]
 
 # CMake and Ninja generated files
 CMakeCache.txt
@@ -22,6 +24,7 @@ rules.ninja
 # Compiler and linker output
 *.o
 *.obj
+!/sim/pad/landing_pad/meshes/surface.obj
 *.a
 *.lib
 *.so

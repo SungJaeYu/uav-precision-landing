@@ -1,0 +1,117 @@
+"""Generate the flight world from the project marker and camera fixture."""
+
+import argparse
+from pathlib import Path
+import xml.etree.ElementTree as ET
+
+from geometry import CAMERA_MOUNT_DOWN_M
+
+
+ROOT = Path(__file__).resolve().parents[2]
+WORLD = "landing_flight"
+CAMERA_TOPIC = "/landing_flight/camera"
+VEHICLE = "landing_x500"
+PAD_X = 0.48
+PAD_Y = 0.32
+PAD_CONTACT_TOPIC = (
+    f"/world/{WORLD}/model/evaluation_pad/link/platform/sensor/platform_contact/contact"
+)
+
+
+def write_world(path):
+    tree = ET.parse(ROOT / "sim/pad/observation.sdf")
+    world = tree.getroot().find("world")
+    world.set("name", WORLD)
+    physics = ET.Element("physics", {"name": "physics", "type": "ignored"})
+    ET.SubElement(physics, "max_step_size").text = "0.004"
+    ET.SubElement(physics, "real_time_factor").text = "1"
+    world.insert(0, physics)
+    for filename, name in (
+        ("user-commands", "UserCommands"),
+        ("imu", "Imu"),
+        ("air-pressure", "AirPressure"),
+        ("air-speed", "AirSpeed"),
+        ("apply-link-wrench", "ApplyLinkWrench"),
+        ("navsat", "NavSat"),
+        ("magnetometer", "Magnetometer"),
+        ("contact", "Contact"),
+    ):
+        ET.SubElement(world, "plugin", {
+            "filename": f"gz-sim-{filename}-system",
+            "name": f"gz::sim::systems::{name}",
+        })
+    ET.SubElement(world, "gravity").text = "0 0 -9.8"
+    ET.SubElement(world, "magnetic_field").text = "6e-06 2.3e-05 -4.2e-05"
+    ET.SubElement(world, "atmosphere", {"type": "adiabatic"})
+    world.append(ET.fromstring("""
+    <spherical_coordinates>
+      <surface_model>EARTH_WGS84</surface_model>
+      <world_frame_orientation>ENU</world_frame_orientation>
+      <latitude_deg>47.397971057728974</latitude_deg>
+      <longitude_deg>8.546163739800146</longitude_deg>
+      <elevation>0</elevation>
+    </spherical_coordinates>
+    """))
+
+    world.remove(world.find("include"))
+
+    surface = ET.fromstring(f"""
+    <model name="evaluation_pad">
+      <static>true</static>
+      <pose>{PAD_X} {PAD_Y} 0.009 0 0 0</pose>
+      <link name="platform">
+        <collision name="surface">
+          <geometry><box><size>1.1 1.1 0.022</size></box></geometry>
+        </collision>
+        <visual name="surface">
+          <geometry><box><size>1.1 1.1 0.020</size></box></geometry>
+          <material><ambient>0.65 0.65 0.65 1</ambient><diffuse>0.65 0.65 0.65 1</diffuse></material>
+        </visual>
+        <sensor name="platform_contact" type="contact">
+          <always_on>true</always_on>
+          <update_rate>50</update_rate>
+          <contact><collision>surface</collision></contact>
+        </sensor>
+      </link>
+    </model>""")
+    marker_model = ET.parse(ROOT / "sim/pad/landing_pad/model.sdf")
+    marker_visual = marker_model.getroot().find("model/link/visual[@name='marker']")
+    # The marker mesh sits just above the platform's single collision surface.
+    marker_visual.find("pose").text = "0 0 0.012 0 0 0"
+    surface.find("link").append(marker_visual)
+    world.append(surface)
+
+    fixture = world.find("model[@name='downward_camera']")
+    camera = fixture.find("link/sensor")
+    camera.insert(0, ET.Element("pose"))
+    camera.find("pose").text = f"0 0 {-CAMERA_MOUNT_DOWN_M} 0 1.5707963267948966 0"
+    camera.find("topic").text = CAMERA_TOPIC
+    camera.find("update_rate").text = "20"
+    camera.find("camera").remove(camera.find("camera/save"))
+    camera.find("camera/clip/near").text = "0.03"
+    world.remove(fixture)
+
+    vehicle = ET.fromstring(f"""
+    <model name="{VEHICLE}">
+      <pose>0 0 0.30 0 0 0</pose>
+      <include merge="true"><uri>model://x500</uri></include>
+      <link name="landing_camera">
+        <pose relative_to="base_link">0 0 0 0 0 0</pose>
+        <inertial><mass>0.001</mass><inertia>
+          <ixx>0.00001</ixx><iyy>0.00001</iyy><izz>0.00001</izz>
+        </inertia></inertial>
+      </link>
+      <joint name="camera_mount" type="fixed">
+        <parent>base_link</parent><child>landing_camera</child>
+      </joint>
+    </model>""")
+    vehicle.find("link").append(camera)
+    world.append(vehicle)
+    ET.indent(tree)
+    tree.write(path, encoding="utf-8", xml_declaration=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    write_world(parser.parse_args().output)

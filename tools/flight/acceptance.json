@@ -1,0 +1,12 @@
+{
+  "pad_x_m": 0.48,
+  "pad_y_m": 0.32,
+  "pad_radius_m": 0.55,
+  "vehicle_radius_m": 0.43,
+  "contact_z_m": 0.012,
+  "max_sink_rate_m_s": 0.8,
+  "timeout_s": 75.0,
+  "max_sample_gap_s": 0.15,
+  "max_landed_delay_s": 5.0,
+  "min_airborne_height_m": 0.7
+}

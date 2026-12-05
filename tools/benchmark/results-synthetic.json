@@ -1,0 +1,192 @@
+{
+  "source": "offline synthetic pinhole scenes",
+  "training_episode_seeds": [
+    10,
+    169
+  ],
+  "evaluation_episode_seeds": [
+    100170,
+    100209
+  ],
+  "frames_per_episode": 5,
+  "epochs": 20,
+  "seed": 7,
+  "confidence_threshold": 0.5,
+  "reused_checkpoint": true,
+  "training_duration_s": null,
+  "host": {
+    "platform": "macOS-26.6.2-arm64-arm-64bit",
+    "torch_threads": 1,
+    "opencv_threads": 1
+  },
+  "frame_budget_ms": 50,
+  "opencv_version": "4.8.0",
+  "torch_version": "2.7.0",
+  "optimized_output_frames_different": 0,
+  "backends": {
+    "aruco": {
+      "frames": 200,
+      "rejected": 113,
+      "budget_exceeded": 0,
+      "scenario_counts": {
+        "wrong_id": {
+          "frames": 40,
+          "budget_exceeded": 0,
+          "rejected": 40
+        },
+        "clear": {
+          "frames": 40,
+          "budget_exceeded": 0,
+          "true_accepted": 40
+        },
+        "dim": {
+          "frames": 40,
+          "budget_exceeded": 0,
+          "true_accepted": 40
+        },
+        "partial_occlusion": {
+          "frames": 40,
+          "budget_exceeded": 0,
+          "rejected": 33,
+          "true_accepted": 7
+        },
+        "absent": {
+          "frames": 40,
+          "budget_exceeded": 0,
+          "rejected": 40
+        }
+      },
+      "rejection_reasons": {
+        "wrong_marker_id": 40,
+        "reprojection_error": 19,
+        "no_marker": 53,
+        "ambiguous_marker": 1
+      },
+      "corner_rmse_median_px": 0.5851942935213519,
+      "position_error_median_m": 0.02343372400340395,
+      "observe": {
+        "p50_ms": 2.012896,
+        "p95_ms": 2.29659375
+      },
+      "stages": {}
+    },
+    "learned_eager": {
+      "frames": 200,
+      "rejected": 108,
+      "budget_exceeded": 0,
+      "scenario_counts": {
+        "wrong_id": {
+          "frames": 40,
+          "budget_exceeded": 0,
+          "rejected": 40
+        },
+        "clear": {
+          "frames": 40,
+          "budget_exceeded": 0,
+          "true_accepted": 38,
+          "rejected": 2
+        },
+        "dim": {
+          "frames": 40,
+          "budget_exceeded": 0,
+          "true_accepted": 37,
+          "rejected": 3
+        },
+        "partial_occlusion": {
+          "frames": 40,
+          "budget_exceeded": 0,
+          "true_accepted": 17,
+          "rejected": 23
+        },
+        "absent": {
+          "frames": 40,
+          "budget_exceeded": 0,
+          "rejected": 40
+        }
+      },
+      "rejection_reasons": {
+        "no_marker": 80,
+        "reprojection_error": 28
+      },
+      "corner_rmse_median_px": 0.8669567961847112,
+      "position_error_median_m": 0.023793434843304054,
+      "observe": {
+        "p50_ms": 3.8778335,
+        "p95_ms": 4.389356899999999
+      },
+      "stages": {
+        "preprocess": {
+          "p50_ms": 1.5289375,
+          "p95_ms": 1.56498095
+        },
+        "forward": {
+          "p50_ms": 2.2462295,
+          "p95_ms": 2.47573125
+        },
+        "decode_and_refine": {
+          "p50_ms": 0.091729,
+          "p95_ms": 0.16572464999999997
+        }
+      }
+    },
+    "learned_onnx_dnn": {
+      "frames": 200,
+      "rejected": 108,
+      "budget_exceeded": 0,
+      "scenario_counts": {
+        "wrong_id": {
+          "frames": 40,
+          "budget_exceeded": 0,
+          "rejected": 40
+        },
+        "clear": {
+          "frames": 40,
+          "budget_exceeded": 0,
+          "true_accepted": 38,
+          "rejected": 2
+        },
+        "dim": {
+          "frames": 40,
+          "budget_exceeded": 0,
+          "true_accepted": 37,
+          "rejected": 3
+        },
+        "partial_occlusion": {
+          "frames": 40,
+          "budget_exceeded": 0,
+          "true_accepted": 17,
+          "rejected": 23
+        },
+        "absent": {
+          "frames": 40,
+          "budget_exceeded": 0,
+          "rejected": 40
+        }
+      },
+      "rejection_reasons": {
+        "no_marker": 80,
+        "reprojection_error": 28
+      },
+      "corner_rmse_median_px": 0.8669567961847112,
+      "position_error_median_m": 0.023793434843304054,
+      "observe": {
+        "p50_ms": 2.7535835,
+        "p95_ms": 3.05896905
+      },
+      "stages": {
+        "preprocess": {
+          "p50_ms": 1.5202915,
+          "p95_ms": 1.5587226
+        },
+        "forward": {
+          "p50_ms": 1.099146,
+          "p95_ms": 1.1926375
+        },
+        "decode_and_refine": {
+          "p50_ms": 0.0788955,
+          "p95_ms": 0.150125
+        }
+      }
+    }
+  }
+}
