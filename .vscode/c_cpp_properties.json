@@ -1,0 +1,15 @@
+{
+    "configurations": [
+        {
+            "name": "Mac",
+            "compilerPath": "/usr/bin/clang++"
+        },
+        {
+            "name": "Linux"
+        },
+        {
+            "name": "Win32"
+        }
+    ],
+    "version": 4
+}
