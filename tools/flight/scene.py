@@ -1,6 +1,7 @@
 """Generate the flight world from the project marker and camera fixture."""
 
 import argparse
+from math import isfinite
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
@@ -18,7 +19,8 @@ PAD_CONTACT_TOPIC = (
 )
 
 
-def write_world(path):
+def write_world(path, spawn_xy=(0, 0)):
+    x, y = spawn_xy
     tree = ET.parse(ROOT / "sim/pad/observation.sdf")
     world = tree.getroot().find("world")
     world.set("name", WORLD)
@@ -93,7 +95,7 @@ def write_world(path):
 
     vehicle = ET.fromstring(f"""
     <model name="{VEHICLE}">
-      <pose>0 0 0.30 0 0 0</pose>
+      <pose>{x:g} {y:g} 0.30 0 0 0</pose>
       <include merge="true"><uri>model://x500</uri></include>
       <link name="landing_camera">
         <pose relative_to="base_link">0 0 0 0 0 0</pose>
@@ -114,4 +116,9 @@ def write_world(path):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    write_world(parser.parse_args().output)
+    parser.add_argument("--spawn-xy", type=float, nargs=2, default=(0, 0),
+                        metavar=("EAST_M", "NORTH_M"))
+    args = parser.parse_args()
+    if not all(map(isfinite, args.spawn_xy)):
+        parser.error("--spawn-xy must contain finite coordinates")
+    write_world(args.output, args.spawn_xy)

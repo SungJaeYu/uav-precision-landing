@@ -27,3 +27,17 @@ python -B -m unittest discover -s vision -v
 ```
 
 For a camera-guided flight and an independent touchdown score from PX4 and Gazebo, follow the [SITL trial instructions](../tools/sitl/README.md). For paired synthetic-image comparisons and model export, see the [perception benchmark](../tools/benchmark/README.md).
+
+After all 30 trials of the paired SITL baseline have finished, summarize the saved evidence.
+
+```sh
+matrix=build/sitl-evidence/matrix-2026-12-06
+python3 docs/validation/summarize_matrix.py "$matrix" > "$matrix/comparison.json"
+```
+
+The comparison gives counts by detector and start position, paired outcomes, and
+the largest center error among trials with a measured Gazebo contact. Failed
+trials with measured contacts contribute to that maximum. Missing contact
+errors appear as `null` and are counted separately. Failure evidence includes
+available evaluator reasons, mission exceptions, and relevant telemetry events.
+The 15 pairs describe only this SITL baseline.

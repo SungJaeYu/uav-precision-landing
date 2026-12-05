@@ -16,7 +16,9 @@ shift
 mkdir "$out"
 work=$(mktemp -d)
 gz_pid= px4_pid= gcs_pid= mission_pid=
+phase=setup
 cleanup() {
+    printf '%s\n' "$phase" >"$out/trial-phase"
     local pid attempt running
     local -a children=()
     for pid in "$mission_pid" "$px4_pid" "$gcs_pid" "$gz_pid"; do
@@ -54,11 +56,17 @@ export PATH="$px4/bin:$PATH"
 world=$out/landing_flight.sdf
 limits=$out/acceptance.json
 cp "$flight/acceptance.json" "$limits"
-python3 "$flight/scene.py" "$world"
+python3 "$flight/scene.py" "$world" --spawn-xy "${SITL_SPAWN_EAST_M:-0}" "${SITL_SPAWN_NORTH_M:-0}"
 g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -I"$project/include" \
     "$project/src/landing.cpp" "$flight/decision.cpp" -o "$work/decision"
 cd "$work"
-gz sim -s -r --headless-rendering "$world" >"$out/gazebo.log" 2>&1 &
+phase=gazebo
+gz_options=()
+if [[ -n ${SITL_GAZEBO_SEED:-} ]]; then
+    gz_options+=(--seed "$SITL_GAZEBO_SEED")
+    printf '%s\n' "$SITL_GAZEBO_SEED" >"$out/gazebo-seed"
+fi
+gz sim -s -r --headless-rendering "${gz_options[@]}" "$world" >"$out/gazebo.log" 2>&1 &
 gz_pid=$!
 python3 "$project/tools/sitl/gcs_heartbeat.py" >"$out/gcs.log" 2>&1 &
 gcs_pid=$!
@@ -77,6 +85,7 @@ if [[ $ready != true ]]; then
     exit 2
 fi
 
+phase=mission
 PX4_GZ_STANDALONE=1 PX4_GZ_MODEL_NAME=landing_x500 PX4_GZ_WORLD=landing_flight \
     PX4_SYS_AUTOSTART=4001 PX4_SIM_MODEL=gz_x500 \
     px4-gazebo -d "$px4/etc" >"$out/px4.log" 2>&1 &
@@ -89,6 +98,7 @@ mission_status=0
 wait "$mission_pid" || mission_status=$?
 mission_pid=
 
+phase=evaluation
 evaluation_status=0
 python3 "$project/tools/evaluate_landing.py" --truth "$out/truth.csv" \
     --events "$out/events.csv" --contacts "$out/contacts.csv" \
@@ -97,6 +107,7 @@ python3 "$project/tools/evaluate_landing.py" --truth "$out/truth.csv" \
     >"$out/evaluation.json" || evaluation_status=$?
 cat "$out/evaluation.json"
 if (( mission_status != 0 )); then
+    phase=mission
     echo "Mission exited with status $mission_status. See $out/mission.log." >&2
     exit "$mission_status"
 fi
