@@ -79,3 +79,42 @@ def reconstruct(frames, heights, intrinsics, limits, bounds):
     lower = np.where(common_support, lower, 0)
     upper = np.where(common_support, upper, 0)
     return np.where(common_support, (lower + upper) / 2, np.nan), (upper - lower) / 2
+
+
+
+def repeated_reference_score(frame, intrinsics, click, footprint_radius, far_depth):
+    """Find a shared displaced match across spatially separated reference patches."""
+    import cv2
+
+    x, y = click
+    height, width = frame.shape[:2]
+    half_x = min(128, x, width - x - 1,
+                 int(intrinsics.fx * footprint_radius / (np.sqrt(2) * far_depth)))
+    half_y = min(128, y, height - y - 1,
+                 int(intrinsics.fy * footprint_radius / (np.sqrt(2) * far_depth)))
+    if min(half_x, half_y) < 18:
+        return 0.0
+    crop = cv2.cvtColor(
+        frame[y - half_y:y + half_y + 1, x - half_x:x + half_x + 1],
+        cv2.COLOR_RGB2GRAY,
+    )
+    offset_x, offset_y = round(half_x * 0.42), round(half_y * 0.42)
+    patch_x, patch_y = half_x // 6, half_y // 6
+    shift_x, shift_y = half_x - offset_x - patch_x, half_y - offset_y - patch_y
+    scores = []
+    for cy in (half_y - offset_y, half_y + offset_y):
+        for cx in (half_x - offset_x, half_x + offset_x):
+            patch = crop[cy - patch_y:cy + patch_y + 1, cx - patch_x:cx + patch_x + 1]
+            if patch.std() < 7:
+                continue
+            search = crop[
+                cy - patch_y - shift_y:cy + patch_y + shift_y + 1,
+                cx - patch_x - shift_x:cx + patch_x + shift_x + 1,
+            ]
+            scores.append(cv2.matchTemplate(search, patch, cv2.TM_CCOEFF_NORMED))
+    if len(scores) < 3:
+        return 0.0
+    shared = np.median(scores, axis=0)
+    dy, dx = np.ogrid[-shift_y:shift_y + 1, -shift_x:shift_x + 1]
+    independent_lag = np.hypot(dx / half_x, dy / half_y) >= 0.135
+    return float(shared[independent_lag].max())

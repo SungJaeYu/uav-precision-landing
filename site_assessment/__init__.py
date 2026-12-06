@@ -6,7 +6,7 @@ from math import atan, degrees
 
 import numpy as np
 
-from .stereo import reconstruct
+from .stereo import reconstruct, repeated_reference_score
 
 __all__ = ["Intrinsics", "Limits", "Report", "assess"]
 
@@ -277,4 +277,11 @@ def assess(
         unknown.append("contact_surface_unconfirmed")
     if unknown:
         return Report("unknown", mode, tuple(unknown), metrics)
+    if depth_m is None:
+        repetition_score = repeated_reference_score(
+            rgb_frames[0], intrinsics, (click_x, click_y), radius, far
+        )
+        if repetition_score >= 0.99:
+            metrics["reference_repetition_score"] = repetition_score
+            return Report("unknown", mode, ("repeating_reference_texture",), metrics)
     return Report("suitable", mode, ("observed_geometry_within_limits",), metrics)
