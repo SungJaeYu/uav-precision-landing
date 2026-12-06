@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import camera_weather
 from camera_weather import apply_camera_weather
 from test_mission_perception import load_mission
 
@@ -35,23 +36,71 @@ class CameraWeatherTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             apply_camera_weather(rgb, "hail", 123)
 
-    def test_rain_adds_moving_streaks_and_blurs_detail_behind_lens_droplets(self):
+    def test_seeded_atmospheric_streaks_move_over_time(self):
         flat = np.full((480, 640, 3), 128, np.uint8)
-        rain = apply_camera_weather(flat, "rain", 0)
-        later = apply_camera_weather(flat, "rain", 200_000_000)
-        # This crop contains streaks away from the fixed lens droplets.
-        streaks = rain[0:90, :, 0]
-        self.assertGreater(np.count_nonzero(streaks > 145), 100)
-        self.assertFalse(np.array_equal(streaks, later[0:90, :, 0]))
+        rain = apply_camera_weather(flat, "rain", 0, wet_lens=False)
+        later = apply_camera_weather(flat, "rain", 200_000_000, wet_lens=False)
+        self.assertGreater(np.count_nonzero(rain[:, :, 0] > 145), 100)
+        self.assertFalse(np.array_equal(rain, later))
 
-        detail = flat.copy()
+    def test_lens_droplets_blur_detail(self):
+        detail = np.empty((480, 640, 3), dtype=np.uint8)
         detail[:, ::2] = 45
         detail[:, 1::2] = 185
-        rain = apply_camera_weather(detail, "rain", 0)
+        rain = apply_camera_weather(detail, "rain", 0, rain_view=None)
         droplet = rain[140:159, 138:157, 0].astype(float)
         outside = rain[140:159, 183:202, 0].astype(float)
         self.assertLess(np.abs(np.diff(droplet, axis=1)).mean(),
                         0.6 * np.abs(np.diff(outside, axis=1)).mean())
+
+    def test_gravity_streaks_converge_toward_the_principal_point(self):
+        view = camera_weather.RainView(
+            (0, 0, 3), ((1, 0, 0), (0, -1, 0), (0, 0, -1)), 100, 100, 40, 30,
+        )
+        top = np.array([[0.4, -0.2, 2], [-0.4, -0.2, 2], [-0.4, 0.2, 2],
+                        [0.4, 0.2, 2], [0.001, 0.001, 2]])
+        bottom = top.copy()
+        bottom[:, 2] = 1
+        starts, ends, _ = camera_weather._project_rain_segments(top, bottom, view)
+        np.testing.assert_allclose(starts[:4], [[80, 50], [0, 50], [0, 10], [80, 10]])
+        np.testing.assert_allclose(ends[:4], [[60, 40], [20, 40], [20, 20], [60, 20]])
+        self.assertLess(np.linalg.norm(starts[4] - ends[4]), 0.1)
+
+    def test_oblique_camera_projects_gravity_using_its_optical_axes(self):
+        diagonal = 2**-0.5
+        view = camera_weather.RainView(
+            (2, 1, 3),
+            ((1, 0, 0), (0, -diagonal, diagonal), (0, -diagonal, -diagonal)),
+            100, 100, 40, 30,
+        )
+        starts, ends, _ = camera_weather._project_rain_segments(
+            np.array([[2, 2, 2]]), np.array([[2, 2, 1]]), view,
+        )
+        np.testing.assert_allclose(starts, [[40, 30]])
+        np.testing.assert_allclose(ends, [[40, 30 + 100 / 3]])
+
+    def test_ground_and_depth_reject_invalid_streaks(self):
+        view = camera_weather.RainView(
+            (0, 0, 3), ((1, 0, 0), (0, -1, 0), (0, 0, -1)), 100, 100, 40, 30,
+        )
+        starts, ends, _ = camera_weather._project_rain_segments(
+            np.array([[0, 0, 2], [0, 0, 0.03], [0, 0, 2.99]]),
+            np.array([[0, 0, 1], [0, 0, 0.01], [0, 0, 2.98]]),
+            view,
+        )
+        self.assertEqual(starts.shape, (1, 2))
+        self.assertEqual(ends.shape, (1, 2))
+
+    def test_explicitly_unavailable_pose_keeps_only_fixed_lens_droplets(self):
+        rgb = np.full((480, 640, 3), 128, np.uint8)
+        lens = apply_camera_weather(rgb, "rain", 0, rain_view=None)
+        later = apply_camera_weather(rgb, "rain", 200_000_000, rain_view=None)
+        np.testing.assert_array_equal(lens, later)
+        self.assertFalse(np.array_equal(lens, rgb))
+        self.assertFalse(np.array_equal(lens, apply_camera_weather(rgb, "rain", 0)))
+        np.testing.assert_array_equal(
+            rgb, apply_camera_weather(rgb, "rain", 0, rain_view=None, wet_lens=False),
+        )
 
     def test_fog_reduces_contrast_and_lowlight_reduces_exposure_with_noise(self):
         rgb = np.full((480, 640, 3), 60, np.uint8)
@@ -83,17 +132,18 @@ class CameraWeatherTest(unittest.TestCase):
             )
             gazebo.on_image(message)
 
-            def transform(image, profile, captured_ns):
+            def transform(image, profile, captured_ns, *, rain_view):
                 self.assertTrue(gazebo.lock.acquire(blocking=False))
                 gazebo.lock.release()
-                return apply_camera_weather(image, profile, captured_ns)
+                self.assertIsNone(rain_view)
+                return apply_camera_weather(image, profile, captured_ns, rain_view=rain_view)
 
             with patch.object(mission, "apply_camera_weather", side_effect=transform) as apply:
                 snapshot = gazebo.snapshot()[1]
                 self.assertIs(gazebo.snapshot()[1], snapshot)
                 apply.assert_called_once()
 
-            expected = apply_camera_weather(raw, "rain", 200)
+            expected = apply_camera_weather(raw, "rain", 200, rain_view=None)
             frame, _, pixels = snapshot
             self.assertEqual((frame.frame_id, frame.captured_ns, frame.received_ns, frame.epoch),
                              (1, 200, 203, 0))

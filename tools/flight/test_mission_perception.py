@@ -97,13 +97,19 @@ class MissionPerceptionTest(unittest.TestCase):
                     for wait in results.get.call_args_list:
                         self.assertAlmostEqual(wait.kwargs["timeout"], 0.04)
 
+                def start_gazebo(**options):
+                    gazebo = gazebo_type(**options)
+                    gazebo.camera_counts = Mock(return_value=(12, 10))
+                    return gazebo
+
+                gazebo_type = mission.Gazebo
                 with (
                     patch.object(sys, "argv", args),
+                    patch.object(mission, "Node"),
                     patch.object(PerceptionWorker, "_start", start),
                     patch.object(PerceptionWorker, "_close"),
                     patch("perception_worker.time", SimpleNamespace(monotonic=lambda: 0.0)),
-                    patch.object(mission, "Gazebo", return_value=Mock(
-                        camera_counts=Mock(return_value=(12, 10)))) as gazebo,
+                    patch.object(mission, "Gazebo", side_effect=start_gazebo) as gazebo,
                     patch.object(mission, "DecisionBridge", return_value=nullcontext()) as bridge,
                     patch.object(mission, "run", side_effect=run) as run_mission,
                 ):
@@ -112,9 +118,11 @@ class MissionPerceptionTest(unittest.TestCase):
                 starts.assert_called_once_with(mission.create_detector, model)
                 bridge.assert_called_once_with(Path("decision").resolve(), timeout=decision_timeout_s)
                 run_mission.assert_called_once()
-                gazebo.assert_called_once_with(camera_weather=camera_weather)
+                config = json.loads((mission.ROOT / "sim/pad/camera.json").read_text())
+                gazebo.assert_called_once_with(camera_weather=camera_weather, camera_config=config)
                 weather = json.loads((Path(output) / "camera-weather.json").read_text())
-                self.assertEqual(weather, {"profile": camera_weather, "version": 1})
+                self.assertEqual(weather, {"profile": camera_weather,
+                                           "version": mission.CAMERA_WEATHER_VERSION})
                 capture = json.loads((Path(output) / "capture.json").read_text())
                 self.assertTrue(capture["complete"])
                 self.assertEqual(capture["camera_recording"], "dense" if model else "sampled")
@@ -217,3 +225,98 @@ class MissionCameraRecordingTest(unittest.TestCase):
             self.assertEqual([(call.args[3].frame_id, call.args[2].name)
                               for call in submit.call_args_list], expected_paths)
             self.assertTrue(evidence.saved_first_valid)
+
+
+class MissionRainTest(unittest.TestCase):
+    @contextmanager
+    def setup_rain(self):
+        with load_mission() as mission:
+            frame_type = make_dataclass("Frame", [
+                "run_id", "epoch", "frame_id", "captured_ns", "received_ns", "clock",
+            ])
+            wind = {
+                "SITL_WIND_EAST_M_S": "-2", "SITL_WIND_NORTH_M_S": "1",
+                "SITL_WIND_UP_M_S": "0.25",
+            }
+            with (
+                patch.object(mission, "Node"),
+                patch.object(mission, "Frame", frame_type),
+                patch.object(mission, "image_pixels", return_value=object()),
+                patch.dict("os.environ", wind),
+            ):
+                gazebo = mission.Gazebo(camera_weather="rain")
+
+                def render(rgb, profile, timestamp, *, rain_view=None):
+                    self.assertFalse(gazebo.lock.locked())
+                    return SimpleNamespace(tobytes=lambda: b"weather pixels")
+
+                with patch.object(mission, "apply_camera_weather", side_effect=render) as transform:
+                    yield mission, gazebo, transform
+
+    def submit_pose(self, gazebo, milliseconds, x, orientation=(0, 0, 0, 1)):
+        qx, qy, qz, qw = orientation
+        gazebo.on_poses(SimpleNamespace(header=self.header(milliseconds), pose=[
+            SimpleNamespace(
+                name="landing_x500", position=SimpleNamespace(x=x, y=2., z=3.),
+                orientation=SimpleNamespace(x=qx, y=qy, z=qz, w=qw),
+            ),
+        ]))
+
+    def header(self, milliseconds):
+        return SimpleNamespace(stamp=SimpleNamespace(sec=0, nsec=milliseconds * 1_000_000))
+
+    def submit_frame(self, gazebo, capture_ms, current_ms):
+        gazebo.on_clock(SimpleNamespace(sim=self.header(current_ms).stamp))
+        gazebo.on_image(SimpleNamespace(header=self.header(capture_ms)))
+        return gazebo.snapshot()[1]
+
+    def test_rain_projects_nearest_capture_pose_and_caches_rgb(self):
+        with self.setup_rain() as (mission, gazebo, transform):
+            # A positive 90 degree roll maps the body down axis to world north.
+            self.submit_pose(gazebo, 156, 1., (1., 0., 0., 1.))
+            self.submit_pose(gazebo, 212, 9.)
+            frame, _, pixels = self.submit_frame(gazebo, 160, 215)
+            self.assertEqual(pixels, b"weather pixels")
+            self.assertEqual(gazebo.snapshot()[1][2], pixels)
+            transform.assert_called_once()
+            self.assertEqual(transform.call_args.args[1:], ("rain", frame.captured_ns))
+            view = transform.call_args.kwargs.get("rain_view")
+            self.assertIsNotNone(view)
+            for observed, expected in zip(view.origin_enu_m, (1., 2.13, 3.)):
+                self.assertAlmostEqual(observed, expected)
+            for row, expected_row in zip(view.optical_to_enu, ((0, -1, 0), (0, 0, 1), (-1, 0, 0))):
+                for observed, expected in zip(row, expected_row):
+                    self.assertAlmostEqual(observed, expected)
+            self.assertEqual((view.fx, view.fy, view.cx, view.cy), (600, 600, 320, 240))
+            self.assertEqual(view.wind_enu_m_s, (-2., 1., 0.25))
+            self.submit_frame(gazebo, 263, 264)
+            gazebo.snapshot()
+            with TemporaryDirectory() as output:
+                directory = Path(output)
+                watchdog = SimpleNamespace(expired=False, expirations=Queue())
+                with mission.EvidenceWriter(directory) as sink:
+                    evidence = mission.Evidence(sink, *(StringIO() for _ in range(8)), directory)
+                    mission.finish_evidence(watchdog, evidence, gazebo)
+                metadata = json.loads((directory / "camera-weather.json").read_text())
+            self.assertEqual(metadata["native_pose_frames"], 1)
+            self.assertEqual(metadata["lens_only_frames"], 1)
+            self.assertEqual(metadata["max_selected_pose_abs_skew_ns"], 4_000_000)
+            self.assertEqual(metadata["wind_enu_m_s"], [-2., 1., 0.25])
+            self.assertEqual(metadata["pose_topic"], "/world/landing_flight/dynamic_pose/info")
+            self.assertEqual(metadata["pose_max_abs_skew_ns"], 50_000_000)
+            self.assertEqual(metadata["missing_pose"], "lens only")
+
+    def test_rain_uses_lens_only_when_capture_pose_is_stale_or_ineligible(self):
+        for pose_ms, capture_ms, reset in (
+                (100, 151, None), (151, 100, None), (100, 105, "epoch"),
+                (100, 105, "clock")):
+            with self.subTest(pose_ms=pose_ms, capture_ms=capture_ms, reset=reset):
+                with self.setup_rain() as (_, gazebo, transform):
+                    self.submit_pose(gazebo, pose_ms, 1.)
+                    if reset == "epoch":
+                        gazebo.restart_image_epoch()
+                    if reset == "clock":
+                        gazebo.on_clock(SimpleNamespace(sim=self.header(200).stamp))
+                    self.submit_frame(gazebo, capture_ms, 160)
+                    self.assertIn("rain_view", transform.call_args.kwargs)
+                    self.assertIsNone(transform.call_args.kwargs["rain_view"])

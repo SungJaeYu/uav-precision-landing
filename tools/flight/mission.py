@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 import json
 from math import hypot, isfinite
+from os import environ
 from pathlib import Path
 from queue import Empty
 import signal
@@ -22,8 +23,10 @@ from gz.msgs10.pose_v_pb2 import Pose_V
 from gz.transport13 import Node
 
 from alignment import DistinctAlignment, FrameOrder, ImageMailbox
-from camera_weather import CAMERA_WEATHER_PROFILES, CAMERA_WEATHER_VERSION, apply_camera_weather
-from geometry import velocity_request
+from camera_weather import (
+    CAMERA_WEATHER_PROFILES, CAMERA_WEATHER_VERSION, RainView, apply_camera_weather,
+)
+from geometry import CAMERA_MOUNT_DOWN_M, velocity_request
 from evidence_writer import ControlTiming, EvidenceWriter
 from handoff import LandingDwell, retry_land_due
 from perception_worker import PerceptionWorker, create_detector
@@ -54,6 +57,9 @@ AIRBORNE_STATE_LIFETIME_S = 0.5
 BLACKOUT_MIN_DESCENT_SPEED_M_S = 0.12
 DEFAULT_TAKEOFF_HEIGHT_M = 2.8
 NO_APPROACH_OFFSET = (0.0, 0.0)
+RAIN_POSE_MAX_SKEW_NS = 50_000_000
+RAIN_POSE_HISTORY_NS = 200_000_000
+RAIN_POSE_HISTORY_CAPACITY = 256
 
 
 def stamp_ns(stamp):
@@ -61,11 +67,26 @@ def stamp_ns(stamp):
 
 
 class Gazebo:
-    def __init__(self, camera_weather="clear"):
+    def __init__(self, camera_weather="clear", camera_config=None):
         self.node = Node()
         self.lock = Lock()
         self.camera_weather = camera_weather
         self._weather_image = None
+        self._rain_poses = None
+        if camera_weather == "rain":
+            if camera_config is None:
+                camera_config = json.loads((ROOT / "sim/pad/camera.json").read_text())
+            matrix = camera_config["camera_matrix"]
+            self._rain_intrinsics = matrix[0][0], matrix[1][1], matrix[0][2], matrix[1][2]
+            self._rain_wind = tuple(float(environ.get(f"SITL_WIND_{axis}_M_S") or "0")
+                                    for axis in ("EAST", "NORTH", "UP"))
+            if not all(map(isfinite, self._rain_wind)):
+                raise ValueError("SITL wind components must be finite")
+            self._rain_poses = deque(maxlen=RAIN_POSE_HISTORY_CAPACITY)
+            self._rain_epoch_start_ns = 0
+            self._rain_native_pose_frames = 0
+            self._rain_lens_only_frames = 0
+            self._rain_max_pose_skew_ns = None
         self.clock_ns = 0
         self.images = ImageMailbox()
         self.last_image = None
@@ -92,7 +113,10 @@ class Gazebo:
     def on_clock(self, message):
         current = stamp_ns(message.sim)
         with self.lock:
-            self.reset |= current < self.clock_ns
+            if current < self.clock_ns:
+                self.reset = True
+                if self._rain_poses is not None:
+                    self._rain_poses.clear()
             self.clock_ns = current
         self.on_observation_change()
 
@@ -114,6 +138,9 @@ class Gazebo:
             self.image_epoch += 1
             self.images = ImageMailbox()
             self.last_image = None
+            if self._rain_poses is not None:
+                self._rain_poses.clear()
+                self._rain_epoch_start_ns = self.clock_ns
             epoch = self.image_epoch
         self.on_observation_change()
         return epoch
@@ -135,10 +162,17 @@ class Gazebo:
                     self.capture_gap |= len(self.truth) == self.truth.maxlen
                     self.last_truth_ns = stamp
                     position, orientation = pose.position, pose.orientation
-                    self.truth.append((
+                    record = (
                         stamp, position.x, position.y, position.z,
                         orientation.x, orientation.y, orientation.z, orientation.w,
-                    ))
+                    )
+                    self.truth.append(record)
+                    if (self._rain_poses is not None and not self.reset
+                            and stamp > self._rain_epoch_start_ns):
+                        self._rain_poses.append(record)
+                        keep_since = stamp - RAIN_POSE_HISTORY_NS
+                        while self._rain_poses[0][0] < keep_since:
+                            self._rain_poses.popleft()
             break
 
     def on_contact(self, message):
@@ -157,7 +191,60 @@ class Gazebo:
                     ))
                     self.last_contact_ns = stamp
 
+    def _rain_pose_at_capture(self, frame):
+        if (self.reset or frame.epoch != self.image_epoch
+                or frame.captured_ns <= self._rain_epoch_start_ns):
+            return None
+        # Pose and image callbacks are independent. Select the closest timestamp
+        # already available to this snapshot, with older samples winning ties.
+        nearest = min(
+            self._rain_poses, key=lambda pose: abs(pose[0] - frame.captured_ns), default=None,
+        )
+        if nearest is not None and abs(nearest[0] - frame.captured_ns) <= RAIN_POSE_MAX_SKEW_NS:
+            return nearest
+        return None
+
+    def _rain_view(self, pose):
+        if pose is None or not all(map(isfinite, pose)):
+            return None
+        _, east, north, up, x, y, z, w = pose
+        length = hypot(x, y, z, w)
+        if length == 0 or not isfinite(length):
+            return None
+        x, y, z, w = (component / length for component in (x, y, z, w))
+        flu_to_enu = (
+            (1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)),
+            (2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)),
+            (2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)),
+        )
+        # Optical right, down, forward are negative model left, forward, up.
+        optical_to_enu = tuple((-left, -forward, -up) for forward, left, up in flu_to_enu)
+        origin = tuple(position + CAMERA_MOUNT_DOWN_M * row[2]
+                       for position, row in zip((east, north, up), optical_to_enu))
+        return RainView(origin, optical_to_enu, *self._rain_intrinsics, self._rain_wind)
+
+    def weather_metadata(self):
+        metadata = {"profile": self.camera_weather, "version": CAMERA_WEATHER_VERSION}
+        if self._rain_poses is not None:
+            metadata["wind_enu_m_s"] = self._rain_wind
+            metadata["intrinsics_px"] = dict(zip(("fx", "fy", "cx", "cy"), self._rain_intrinsics))
+            metadata["camera_mount_flu_m"] = (0, 0, -CAMERA_MOUNT_DOWN_M)
+            metadata["optical_axes_flu"] = ("-left", "-forward", "-up")
+            metadata["pose_topic"] = f"/world/{WORLD}/dynamic_pose/info"
+            metadata["pose_model"] = VEHICLE
+            metadata["pose_max_abs_skew_ns"] = RAIN_POSE_MAX_SKEW_NS
+            metadata["pose_history_duration_ns"] = RAIN_POSE_HISTORY_NS
+            metadata["pose_history_capacity"] = RAIN_POSE_HISTORY_CAPACITY
+            metadata["pose_sampling"] = "nearest available at first snapshot, ties prefer older"
+            metadata["missing_pose"] = "lens only"
+            metadata["time_source"] = "Gazebo camera capture stamp, simulation nanoseconds"
+            metadata["native_pose_frames"] = self._rain_native_pose_frames
+            metadata["lens_only_frames"] = self._rain_lens_only_frames
+            metadata["max_selected_pose_abs_skew_ns"] = self._rain_max_pose_skew_ns
+        return metadata
+
     def snapshot(self):
+        rain_pose = None
         with self.lock:
             candidate = self.images.read(self.clock_ns, time.monotonic())
             if candidate is not None:
@@ -165,6 +252,8 @@ class Gazebo:
                 if self.last_image is None or frame.captured_ns > self.last_image[0].captured_ns:
                     self.frame_id += 1
                     self.last_image = replace(frame, frame_id=self.frame_id), received, message
+                    if self._rain_poses is not None:
+                        rain_pose = self._rain_pose_at_capture(frame)
             records = list(self.truth)
             contacts = list(self.contacts)
             self.truth.clear()
@@ -176,9 +265,20 @@ class Gazebo:
             # transport callbacks continue receiving images during conversion.
             frame, received, message = image
             if self._weather_image is None or self._weather_image[0].frame_id != frame.frame_id:
-                pixels = apply_camera_weather(
-                    image_pixels(message), self.camera_weather, frame.captured_ns,
-                )
+                pixels = image_pixels(message)
+                if self.camera_weather == "rain":
+                    rain_view = self._rain_view(rain_pose)
+                    pixels = apply_camera_weather(
+                        pixels, self.camera_weather, frame.captured_ns, rain_view=rain_view,
+                    )
+                    if rain_view is None:
+                        self._rain_lens_only_frames += 1
+                    else:
+                        self._rain_native_pose_frames += 1
+                        skew_ns = abs(rain_pose[0] - frame.captured_ns)
+                        self._rain_max_pose_skew_ns = max(self._rain_max_pose_skew_ns or 0, skew_ns)
+                else:
+                    pixels = apply_camera_weather(pixels, self.camera_weather, frame.captured_ns)
                 self._weather_image = frame, received, pixels.tobytes()
             image = self._weather_image
         return clock_ns, image, records, contacts, reset, capture_gap
@@ -294,6 +394,9 @@ def log_expirations(watchdog, evidence):
 def finish_evidence(watchdog, evidence, gazebo):
     (evidence.sink.camera_callback_advances,
      evidence.sink.camera_snapshot_frames) = gazebo.camera_counts()
+    if gazebo.camera_weather == "rain":
+        path = evidence.output / "camera-weather.json"
+        path.write_text(json.dumps(gazebo.weather_metadata(), indent=2) + "\n")
     if evidence.sink.error:
         return
     if watchdog.expired:
@@ -789,7 +892,7 @@ def main():
     limits = json.loads((Path(__file__).parent / "acceptance.json").read_text())
     args.out.mkdir(parents=True, exist_ok=True)
     cv2.setNumThreads(1)
-    gazebo = Gazebo(camera_weather=args.camera_weather)
+    gazebo = Gazebo(camera_weather=args.camera_weather, camera_config=config)
     observer_context = PerceptionWorker(create_detector, config, args.model)
     vehicle = Vehicle()
     bridge_context = DecisionBridge(args.decision.resolve(), timeout=args.decision_timeout_s)
@@ -806,8 +909,7 @@ def main():
         evidence = Evidence(sink, truth, events, decisions, contacts, frames, safety, timing,
                             lease, args.out, camera_weather=args.camera_weather)
         with (args.out / "camera-weather.json").open("x") as weather:
-            json.dump({"profile": args.camera_weather, "version": CAMERA_WEATHER_VERSION},
-                      weather, indent=2)
+            json.dump(gazebo.weather_metadata(), weather, indent=2)
             weather.write("\n")
         watchdog = VelocityWatchdog(vehicle.setpoint, lease_s=args.execution_lease_s,
                                     control_timing=evidence.timing)

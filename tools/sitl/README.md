@@ -194,7 +194,7 @@ name. All defaults keep the original clear camera, dry materials and calm air.
 
 | Input | Setting | Effect |
 | --- | --- | --- |
-| Camera | `--camera-weather rain` | Moving bright streaks and five fixed lens droplets that displace and blur local image detail |
+| Camera | `--camera-weather rain` | Falling particles projected through the mounted camera, plus five fixed droplets on a simulated wet lens |
 | Camera | `--camera-weather fog` | A light veil reduces contrast, with spatially varying transmission |
 | Camera | `--camera-weather lowlight` | Reduced exposure and capture-time-dependent sensor noise |
 | Surfaces | `SITL_SURFACE_MOISTURE=wet` | Darker diffuse materials and lower roughness on the ground, platform and printed marker |
@@ -203,10 +203,19 @@ name. All defaults keep the original clear camera, dry materials and calm air.
 For a rainy camera on wet grass, add `-e SITL_GROUND_SURFACE=grass`,
 `-e SITL_LIGHTING=overcast` and `-e SITL_SURFACE_MOISTURE=wet` before
 the image name. Add `--camera-weather rain --camera-recording dense` after
-the trial name. Rain, fog and low light are reproducible image-space
-approximations. They use camera pixels and capture time. Saved non-clear
-images use lossless PNG and carry the same pixels passed to the perception
-worker. `camera-weather.json` records the profile and transform version.
+the trial name. Rain version 2 projects seeded particles falling 5–9 m/s
+in Gazebo world coordinates, with horizontal wind, using the camera intrinsics
+and mounted pose near capture time. In a level hover without wind, a drop
+below the camera moves away from it and its projection approaches the image
+center. Pitch, roll and horizontal wind change the image direction. The lens
+droplets stay fixed in image coordinates. If no model pose is available
+within 50 ms of capture, the rain image shows only those lens droplets.
+The projection holds the camera pose fixed during each 12 ms exposure.
+Version 1 trials used diagonal streaks moving down the image.
+
+Fog and low light are image-space approximations. Saved non-clear images use
+lossless PNG and carry the same pixels passed to the perception worker.
+`camera-weather.json` records the profile, version and rain rendering settings.
 The wet setting changes optical materials only. Field rainfall rate,
 visibility, lux, wet friction and water accumulation require separate models
 or measurements.

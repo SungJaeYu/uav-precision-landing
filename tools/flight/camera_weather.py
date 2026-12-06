@@ -1,9 +1,37 @@
-"""Deterministic image-space weather for simulated RGB888 camera frames."""
+"""Deterministic synthetic weather for simulated RGB888 camera frames."""
 
+from dataclasses import dataclass
 from functools import lru_cache
 
 CAMERA_WEATHER_PROFILES = ("clear", "rain", "fog", "lowlight")
-CAMERA_WEATHER_VERSION = 1
+CAMERA_WEATHER_VERSION = 2
+
+_DEFAULT_RAIN_VIEW = object()
+_RAIN_TILE_M = 8.0
+_RAIN_GROUND_M = 0.025
+_RAIN_COLUMN_M = 12.0
+_RAIN_NEAR_M = 0.25
+_RAIN_FAR_M = 10.0
+_RAIN_EXPOSURE_S = 0.012
+
+
+@dataclass(frozen=True)
+class RainView:
+    """Pinhole camera with optical right/down/forward axes in Gazebo ENU.
+
+    The rows of optical_to_enu convert a column vector in optical coordinates
+    into ENU. Intrinsics are in pixels and the optional wind uses its east and
+    north components in metres per second.
+    """
+
+    origin_enu_m: tuple[float, float, float]
+    optical_to_enu: tuple[tuple[float, float, float], ...]
+    fx: float
+    fy: float
+    cx: float
+    cy: float
+    wind_enu_m_s: tuple[float, float, float] = (0.0, 0.0, 0.0)
+
 
 
 @lru_cache(maxsize=4)
@@ -38,28 +66,81 @@ def _rain_droplets(height, width):
     return droplets
 
 
-def _rain_image(rgb, captured_ns):
+@lru_cache(maxsize=1)
+def _rain_particles():
+    import numpy as np
+
+    rng = np.random.default_rng(2409)
+    count = 2400
+    positions = rng.uniform(0.0, (_RAIN_TILE_M, _RAIN_TILE_M, _RAIN_COLUMN_M),
+                            size=(count, 3))
+    fall_speeds = rng.uniform(5.0, 9.0, size=count)
+    return positions, fall_speeds
+
+
+def _project_rain_segments(top, bottom, view):
+    import numpy as np
+
+    # With point arrays stored as rows, multiplying by the optical-to-ENU
+    # matrix performs the inverse rotation from ENU into the optical frame.
+    rotation = np.asarray(view.optical_to_enu)
+    start = (top - view.origin_enu_m) @ rotation
+    end = (bottom - view.origin_enu_m) @ rotation
+    visible = ((top[:, 2] > _RAIN_GROUND_M) & (bottom[:, 2] > _RAIN_GROUND_M)
+               & (start[:, 2] >= _RAIN_NEAR_M) & (start[:, 2] <= _RAIN_FAR_M)
+               & (end[:, 2] >= _RAIN_NEAR_M) & (end[:, 2] <= _RAIN_FAR_M))
+    start, end = start[visible], end[visible]
+    focal = np.array([view.fx, view.fy])
+    center = np.array([view.cx, view.cy])
+    return (start[:, :2] / start[:, 2:3] * focal + center,
+            end[:, :2] / end[:, 2:3] * focal + center,
+            (start[:, 2] + end[:, 2]) * 0.5)
+
+
+def _rain_streaks(rgb, captured_ns, view):
     import cv2
     import numpy as np
 
     height, width = rgb.shape[:2]
-    rng = np.random.default_rng(2409)
-    count = 100
-    x = rng.integers(width, size=count)
-    y = rng.integers(height, size=count)
-    lengths = rng.integers(13, 39, size=count) * height / 480
-    speeds = rng.integers(370, 810, size=count) * height / 480
+    positions, fall_speeds = _rain_particles()
     seconds = captured_ns / 1_000_000_000
-    x = (x + seconds * speeds * 0.22) % width
-    y = (y + seconds * speeds) % height
+    wind_east, wind_north, _ = view.wind_enu_m_s
+    velocity = np.column_stack((np.full_like(fall_speeds, wind_east),
+                                np.full_like(fall_speeds, wind_north), -fall_speeds))
 
+    # Reuse a finite world-aligned pattern in the camera tile and its neighbours.
+    center = np.floor(np.asarray(view.origin_enu_m[:2]) / _RAIN_TILE_M)
+    tiles = np.array([(east, north) for east in (-1, 0, 1) for north in (-1, 0, 1)])
+    top = (positions + seconds * velocity) % (_RAIN_TILE_M, _RAIN_TILE_M, _RAIN_COLUMN_M)
+    top[:, :2] += _RAIN_TILE_M * center
+    top[:, 2] += _RAIN_GROUND_M
+    copies = np.broadcast_to(top, (len(tiles), *top.shape)).copy()
+    copies[:, :, :2] += _RAIN_TILE_M * tiles[:, None, :]
+    bottom = copies + _RAIN_EXPOSURE_S * velocity
+    starts, ends, depths = _project_rain_segments(
+        copies.reshape(-1, 3), bottom.reshape(-1, 3), view,
+    )
+    visible = np.all((np.maximum(starts, ends) >= 0)
+                     & (np.minimum(starts, ends) < (width, height)), axis=1)
     streaks = np.zeros((height, width), dtype=np.uint8)
-    for start_x, start_y, length in zip(x, y, lengths):
-        cv2.line(streaks, (int(start_x), int(start_y)),
-                 (int(start_x + 0.22 * length), int(start_y + length)), 112,
-                 lineType=cv2.LINE_AA)
+    # Use fractional coordinates so the short axis-adjacent streaks stay short.
+    # Draw far drops first so nearby drops retain their strength at crossings.
+    order = np.flatnonzero(visible)
+    order = order[np.argsort(-depths[order])]
+    for index in order:
+        start = tuple(np.rint(starts[index] * 16).astype(int))
+        end = tuple(np.rint(ends[index] * 16).astype(int))
+        strength = round(125 / (1 + 0.35 * depths[index]))
+        cv2.line(streaks, start, end, strength, lineType=cv2.LINE_AA, shift=4)
     streaks = cv2.GaussianBlur(streaks, (3, 3), 0.6)
-    result = cv2.add(rgb, cv2.cvtColor(streaks, cv2.COLOR_GRAY2RGB))
+    return cv2.add(rgb, cv2.cvtColor(streaks, cv2.COLOR_GRAY2RGB))
+
+
+def _apply_rain_droplets(result):
+    import cv2
+    import numpy as np
+
+    height, width = result.shape[:2]
     for region, map_x, map_y, alpha, veil in _rain_droplets(height, width):
         distorted = cv2.remap(result, map_x, map_y, cv2.INTER_LINEAR,
                               borderMode=cv2.BORDER_REPLICATE)
@@ -89,8 +170,14 @@ def _lowlight_image(rgb, captured_ns):
     return np.clip(dimmed + luminance_noise[..., None] + read_noise, 0, 255).astype(np.uint8)
 
 
-def apply_camera_weather(rgb, profile, captured_ns):
-    """Return uint8 RGB pixels using only the source image and its capture timestamp.
+def apply_camera_weather(rgb, profile, captured_ns, *, rain_view=_DEFAULT_RAIN_VIEW,
+                         wet_lens=True):
+    """Return weather-affected uint8 RGB pixels at the supplied capture time.
+
+    Offline rain defaults to a level downward camera at 2.8 m, with square
+    pixels and a focal length of 600 px at 640 px image width. Pass a RainView for
+    camera-specific projection, or None when the live camera pose is unavailable.
+    Rain assumes a wet lens unless wet_lens=False.
 
     `rgb` is an H×W×3 RGB888 array. Clear returns the original array unchanged.
     Other profiles return a new array without mutating the source.
@@ -98,7 +185,16 @@ def apply_camera_weather(rgb, profile, captured_ns):
     if profile == "clear":
         return rgb
     if profile == "rain":
-        return _rain_image(rgb, captured_ns)
+        if rain_view is _DEFAULT_RAIN_VIEW:
+            height, width = rgb.shape[:2]
+            focal_px = 600 * width / 640
+            rain_view = RainView(
+                (0.0, 0.0, 2.8),
+                ((1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, -1.0)),
+                focal_px, focal_px, width / 2, height / 2,
+            )
+        result = rgb.copy() if rain_view is None else _rain_streaks(rgb, captured_ns, rain_view)
+        return _apply_rain_droplets(result) if wet_lens else result
     if profile == "fog":
         return _fog_image(rgb)
     if profile == "lowlight":
