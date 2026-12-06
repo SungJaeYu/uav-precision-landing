@@ -5,16 +5,75 @@ import subprocess
 import sys
 import unittest
 
+import cv2
 import numpy as np
 import torch
 
 from tools.benchmark.perception import Renderer, split_seeds
 from vision.learned import CornerNet, LearnedObserver, export_model
+from vision.learned_runtime import OnnxObserver
 from vision.observation import Frame, Observer
 
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = json.loads((ROOT / "sim/pad/camera.json").read_text())
+MODEL = ROOT / "vision/models/uav-corners-gazebo-like.onnx"
+
+
+class BoundaryObservationTest(unittest.TestCase):
+    def setUp(self):
+        self.renderer = Renderer(CONFIG, "gazebo-like")
+        self.observer = OnnxObserver(CONFIG, MODEL)
+        self.frame = Frame(1, 0, 1, 0, 0, "simulation")
+
+    def render_edge(self, scenario, margin, episode=224, side="top"):
+        scene = self.renderer.frame(episode, (scenario + 1 - episode) % 5)
+        corners = scene.corners_px
+        offset = {
+            "top": (0, margin - corners[:, 1].min()),
+            "bottom": (0, 479 - margin - corners[:, 1].max()),
+            "right": (639 - margin - corners[:, 0].max(), 0),
+        }[side]
+        image = cv2.warpAffine(
+            scene.image, np.float32([[1, 0, offset[0]], [0, 1, offset[1]]]), (640, 480),
+            borderValue=int(np.median(scene.image)),
+        )
+        return image, corners + offset
+
+    def test_fully_visible_marker_near_top_returns_source_image_corners(self):
+        image, expected = self.render_edge(0, 12)
+        result = self.observer.observe(image, self.frame)
+        self.assertTrue(result["valid"], result["reason"])
+        np.testing.assert_allclose(result["corners_px"], expected, atol=2)
+
+    def test_padding_cannot_recover_wrong_absent_or_clipped_markers(self):
+        for scenario, margin in ((4, 12), (3, 12), (0, -8)):
+            with self.subTest(scenario=scenario, margin=margin):
+                image, _ = self.render_edge(scenario, margin)
+                self.assertFalse(self.observer.observe(image, self.frame)["valid"])
+
+    def test_primary_boundary_prediction_rejects_clipped_marker(self):
+        image, _ = self.render_edge(0, -32, episode=104001, side="bottom")
+        self.assertFalse(self.observer.observe(image, self.frame)["valid"])
+        self.assertGreater(self.observer.detector.timings_ns["boundary_primary_verification"], 0)
+
+    def test_primary_boundary_prediction_rejects_wrong_marker(self):
+        dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+        marker = cv2.aruco.generateImageMarker(dictionary, 11, 96)
+        self.renderer.markers["wrong_id"] = cv2.copyMakeBorder(
+            marker, 12, 12, 12, 12, cv2.BORDER_CONSTANT, value=255,
+        )
+        image, _ = self.render_edge(4, 12, episode=104004, side="right")
+        self.assertFalse(self.observer.observe(image, self.frame)["valid"])
+        self.assertGreater(self.observer.detector.timings_ns["boundary_primary_verification"], 0)
+
+    def test_boundary_recovery_timing_resets_on_next_plain_detection(self):
+        image, _ = self.render_edge(0, 12)
+        self.assertTrue(self.observer.observe(image, self.frame)["valid"])
+        self.assertGreater(self.observer.detector.timings_ns.get("boundary_recovery_overhead", 0), 0)
+        centered, _ = self.render_edge(0, 160)
+        self.assertTrue(self.observer.observe(centered, self.frame)["valid"])
+        self.assertEqual(self.observer.detector.timings_ns["boundary_recovery_overhead"], 0)
 
 
 class PerceptionTest(unittest.TestCase):

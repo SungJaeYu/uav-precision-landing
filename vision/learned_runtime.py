@@ -44,6 +44,8 @@ class LearnedDetector:
         self.marker_id = marker_id
         self.threshold = threshold
         self.timings_ns = {}
+        dictionary = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+        self.marker_cells = cv2.aruco.generateImageMarker(dictionary, marker_id, 6) != 0
 
     def predict(self, image):
         """Return ordered source-image corners when accepted, and model confidence."""
@@ -84,9 +86,67 @@ class LearnedDetector:
 
     def detectMarkers(self, image):
         corners, _ = self.predict(image)
+        height, width = image.shape[:2]
+        padding = np.rint(np.array([width, height]) * 0.175).astype(int)
+        self.timings_ns["boundary_primary_verification"] = 0
+        if corners is not None and self._near_boundary(corners, width, height, padding):
+            started = perf_counter_ns()
+            if not self._matches_marker(grayscale(image), corners):
+                corners = None
+            self.timings_ns["boundary_primary_verification"] = perf_counter_ns() - started
+        if corners is None:
+            timings = self.timings_ns
+            started = perf_counter_ns()
+            corners = self._recover_boundary_corners(grayscale(image), padding)
+            recovery_ns = perf_counter_ns() - started
+            retry_timings = self.timings_ns
+            self.timings_ns = {
+                stage: elapsed + retry_timings.get(stage, 0) for stage, elapsed in timings.items()
+            }
+            self.timings_ns["boundary_recovery_overhead"] = recovery_ns - sum(retry_timings.values())
+        else:
+            self.timings_ns["boundary_recovery_overhead"] = 0
         if corners is None:
             return (), None, ()
         return (corners.reshape(1, 4, 2),), np.array([[self.marker_id]], dtype=np.int32), ()
+
+    def _recover_boundary_corners(self, gray, padding):
+        height, width = gray.shape
+        pad_x, pad_y = padding
+        padded = cv2.copyMakeBorder(
+            gray, pad_y, pad_y, pad_x, pad_x, cv2.BORDER_CONSTANT,
+            value=int(np.median(gray)),
+        )
+        corners, _ = self.predict(padded)
+        if corners is None:
+            return None
+
+        corners -= padding.astype(np.float32)
+        if self._near_boundary(corners, width, height, padding) and self._matches_marker(gray, corners):
+            return corners
+        return None
+
+    @staticmethod
+    def _near_boundary(corners, width, height, padding):
+        image_max = np.array([width - 1, height - 1])
+        return np.any(np.minimum(corners, image_max - corners) < padding)
+
+    def _matches_marker(self, gray, corners):
+        # Check the marker and its quiet zone using only pixels in the original image.
+        square = np.float32([[4, 4], [63, 4], [63, 63], [4, 63]])
+        exterior = np.float32([[[0, 0], [67, 0], [67, 67], [0, 67]]])
+        inverse = cv2.getPerspectiveTransform(square, corners)
+        outer_corners = cv2.perspectiveTransform(exterior, inverse)
+        height, width = gray.shape
+        if np.any(outer_corners < 0) or np.any(outer_corners > [width - 1, height - 1]):
+            return False
+        patch = cv2.warpPerspective(gray, inverse, (68, 68), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+        threshold, binary = cv2.threshold(patch[4:64, 4:64], 0, 1, cv2.THRESH_BINARY | cv2.THRESH_OTSU)
+        cells = binary.reshape(6, 10, 6, 10)[:, 2:8, :, 2:8].mean(axis=(1, 3)) > 0.5
+        if not np.array_equal(cells, self.marker_cells):
+            return False
+        quiet_zone = (patch[:3, 9:59], patch[-3:, 9:59], patch[9:59, :3], patch[9:59, -3:])
+        return all(np.mean(side > threshold) >= 0.8 for side in quiet_zone)
 
 
 class OnnxObserver(Observer):
