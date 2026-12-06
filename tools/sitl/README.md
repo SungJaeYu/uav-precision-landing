@@ -169,6 +169,51 @@ simulation timestamps. `capture.json` records capture integrity and dropped
 optional camera samples. Missing or incomplete integrity evidence prevents
 the trial wrapper from reporting a pass.
 
+## 야외 시험장 미리보기와 12 m 착륙 시험
+
+저장소 루트에서 Linux ARM64 컨테이너를 지원하는 Docker로 실행합니다. 먼저 PX4·Gazebo 이미지를 빌드합니다.
+
+```sh
+docker build --platform linux/arm64 -t uav-landing-sitl -f tools/sitl/Dockerfile tools/sitl
+```
+
+### Gazebo GUI에서 시험장 보기
+
+```sh
+docker build --platform linux/arm64 -t uav-landing-sitl-gui -f tools/sitl/Dockerfile.gui tools/sitl
+docker run --rm --init --platform linux/arm64 -p 127.0.0.1:6080:6080 \
+  --mount "type=bind,src=$PWD,dst=/project,readonly" \
+  uav-landing-sitl-gui
+```
+
+브라우저에서 [Gazebo GUI 열기](http://127.0.0.1:6080/vnc.html?autoconnect=1&resize=scale)를 누르면
+이륙 위치의 x500과 착륙 패드를 함께 담은 사선 시점으로 시험장을 볼 수 있습니다.
+미리보기는 정지 상태에서 시작합니다. 종료하려면 실행한 터미널에서 `Ctrl+C`를 누릅니다.
+
+### 같은 시험장에서 12 m 착륙 시험
+
+이륙 지점과 착륙 패드 중심 사이의 수평 거리는 12 m입니다. 기체는 7.5 m까지 상승한 후
+접근 지점으로 이동합니다. 이후 ArUco 기반으로 착륙을 유도하고, 첫 하강 허용 시점에
+3초간 카메라 입력을 차단합니다. 각 실행은 새 시험 이름을 사용합니다.
+
+```sh
+mkdir -p build/sitl-evidence
+docker network inspect uav-landing-sitl >/dev/null 2>&1 || docker network create --internal uav-landing-sitl
+trial="test-yard-12m-$(date +%Y%m%d-%H%M%S)"
+docker run --rm --init --platform linux/arm64 --network uav-landing-sitl \
+  -e SITL_SITE_LAYOUT=test-yard -e SITL_GROUND_SURFACE=field -e SITL_LIGHTING=clear \
+  -e SITL_SPAWN_EAST_M=-8.005281374 -e SITL_SPAWN_NORTH_M=-8.165281374 \
+  -e SITL_GAZEBO_SEED=42 -e SITL_CAPTURE_BLACKOUT=1 \
+  --mount "type=bind,src=$PWD,dst=/project,readonly" \
+  --mount "type=bind,src=$PWD/build/sitl-evidence,dst=/evidence" \
+  uav-landing-sitl "$trial" --takeoff-height-m 7.5 \
+  --approach-offset-ne-m 8.485281374 6.085281374 \
+  --detector classical --camera-weather clear --camera-recording dense --blackout-s 3
+```
+
+`build/sitl-evidence/$trial/`에 생성된 월드, 카메라 기록, 비행 로그, 착륙 판정(`evaluation.json`)을
+저장합니다. 카메라 차단 검증과 재생 명령은 이 문서의 해당 항목을 사용합니다.
+
 ### Ground surface comparison
 
 Set `-e SITL_GROUND_SURFACE=concrete` on the Docker run to render a textured
