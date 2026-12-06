@@ -44,6 +44,11 @@ jobs:
           python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.7.0
           python -m pip install numpy==1.26.4 opencv-contrib-python-headless==4.11.0.86 onnx==1.18.0
 
+      - name: Check installed sensor quality package
+        run: |
+          python -m pip install --no-deps .
+          python -I -c 'from recorded_sensor_quality import assess'
+
       - name: Test Python
         run: |
           python -B -m unittest discover -s tests
