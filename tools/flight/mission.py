@@ -134,7 +134,11 @@ class Gazebo:
                 if stamp > self.last_truth_ns:
                     self.capture_gap |= len(self.truth) == self.truth.maxlen
                     self.last_truth_ns = stamp
-                    self.truth.append((stamp, pose.position.x, pose.position.y, pose.position.z))
+                    position, orientation = pose.position, pose.orientation
+                    self.truth.append((
+                        stamp, position.x, position.y, position.z,
+                        orientation.x, orientation.y, orientation.z, orientation.w,
+                    ))
             break
 
     def on_contact(self, message):
@@ -200,7 +204,7 @@ class Evidence:
         self.last_eligible_capture_ns = 0
         self.last_attempted_capture_ns = -NANOSECONDS
         self.saved_first_valid = False
-        self.truth.writerow(["sim_time_s", "x_m", "y_m", "z_m"])
+        self.truth.writerow(["sim_time_s", "x_m", "y_m", "z_m", "qx", "qy", "qz", "qw"])
         self.events.writerow(["sim_time_s", "source", "event", "value"])
         self.decisions.writerow(["sim_time_s", "frame_id", "frame_age_ms", "observation_reason",
                                  "state", "decision_reason", "north_m", "east_m", "down_m",
@@ -367,7 +371,7 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
                 evidence.event("gazebo", "reset", "true")
                 raise RuntimeError("Gazebo clock reset")
             evidence.truth.writerows([
-                (stamp / NANOSECONDS, x, y, z) for stamp, x, y, z in truth
+                (stamp / NANOSECONDS, *pose) for stamp, *pose in truth
             ])
         log_expirations(watchdog, evidence)
         evidence.timing.mark("evidence_queue", queue_started)

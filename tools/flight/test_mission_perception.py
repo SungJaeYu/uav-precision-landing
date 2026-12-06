@@ -1,12 +1,13 @@
 """Exercise the normal mission entry point without the SITL transport bindings."""
 
 from contextlib import contextmanager, nullcontext
+import csv
 from dataclasses import make_dataclass
 from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
 import json
 from pathlib import Path
-from queue import Empty
+from queue import Empty, Queue
 import sys
 from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
@@ -119,6 +120,42 @@ class MissionPerceptionTest(unittest.TestCase):
                 self.assertEqual(capture["camera_recording"], "dense" if model else "sampled")
                 self.assertEqual(capture["camera_callback_advances"], 12)
                 self.assertEqual(capture["camera_snapshot_frames"], 10)
+
+
+class MissionTruthRecordingTest(unittest.TestCase):
+    def test_model_pose_quaternion_is_written_to_truth_csv(self):
+        with load_mission() as mission, TemporaryDirectory() as output:
+            directory = Path(output)
+            with patch.object(mission, "Node"):
+                gazebo = mission.Gazebo()
+            stamp = SimpleNamespace(sec=2, nsec=250_000_000)
+            gazebo.on_clock(SimpleNamespace(sim=stamp))
+            gazebo.on_poses(SimpleNamespace(header=SimpleNamespace(stamp=stamp), pose=[
+                SimpleNamespace(
+                    name=mission.VEHICLE,
+                    position=SimpleNamespace(x=1.0, y=-2.0, z=3.0),
+                    orientation=SimpleNamespace(x=0.1, y=-0.2, z=0.3, w=-0.9273618495495703),
+                ),
+            ]))
+            vehicle = SimpleNamespace(landed=None, received={}, poll=lambda *_: False)
+            watchdog = SimpleNamespace(clock_updated=lambda: None, expirations=Queue())
+
+            def advance_clock(_):
+                gazebo.on_clock(SimpleNamespace(sim=SimpleNamespace(sec=3, nsec=0)))
+
+            truth_path = directory / "truth.csv"
+            with truth_path.open("w", newline="") as truth, mission.EvidenceWriter(directory) as sink:
+                evidence = mission.Evidence(sink, truth, *(StringIO() for _ in range(7)), directory)
+                with patch.object(mission.time, "sleep", advance_clock):
+                    with self.assertRaisesRegex(RuntimeError, "simulation deadline in prepare"):
+                        mission.run(gazebo, vehicle, None, None, watchdog, evidence, 0.5, 0, None)
+
+            with truth_path.open(newline="") as truth:
+                rows = list(csv.DictReader(truth))
+            self.assertEqual(rows, [{
+                "sim_time_s": "2.25", "x_m": "1.0", "y_m": "-2.0", "z_m": "3.0",
+                "qx": "0.1", "qy": "-0.2", "qz": "0.3", "qw": "-0.9273618495495703",
+            }])
 
 
 class MissionCameraRecordingTest(unittest.TestCase):

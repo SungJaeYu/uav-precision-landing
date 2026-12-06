@@ -258,6 +258,60 @@ and zero waypoint offset, and omit the blackout injection. Enable packet capture
 with `-e SITL_CAPTURE_BLACKOUT=1` to inspect the neutral velocity packets.
 Record the terminal reason separately from touchdown.
 
+### Fixed-camera approach from the side, front and rear
+
+The camera points along body down and is rigidly mounted 0.13 m below the
+body origin, with no gimbal. Visual guidance uses the newest available MAVLink
+roll, pitch and yaw. At the start of the guidance tick the age of the
+conservative telemetry polling timestamp must be below 200 ms. It uses this attitude to rotate the recovered pad
+offset into NED, with no interpolation to the image capture timestamp.
+
+After building the image and creating the network and evidence directory above,
+run the left takeoff example on the eight-vCPU guest described above. For the
+other cases, change both spawn coordinates and use a fresh trial name. The pad
+center is at east 0.48 m, north 0.32 m.
+
+| Case | East (m) | North (m) |
+| --- | ---: | ---: |
+| Left | 0.48 | -3.68 |
+| Right | 0.48 | 4.32 |
+| Diagonal | -2.348427125 | -2.508427125 |
+| Forward | -3.52 | 0.32 |
+| Backward | 4.48 | 0.32 |
+
+```sh
+docker run --rm --init --platform linux/arm64 --network uav-landing-sitl \
+  -e LP_NUM_THREADS=2 -e SITL_GAZEBO_SEED=42 -e SITL_CAPTURE_BLACKOUT=1 \
+  -e SITL_GAZEBO_CPUS=0-3 -e SITL_COMPANION_CPUS=4-5 -e SITL_PX4_CPUS=6-7 \
+  -e SITL_SPAWN_EAST_M=0.48 -e SITL_SPAWN_NORTH_M=-3.68 \
+  -e SITL_GROUND_SURFACE=grass -e SITL_LIGHTING=overcast \
+  --mount "type=bind,src=$PWD,dst=/project,readonly" \
+  --mount "type=bind,src=$PWD/build/sitl-evidence,dst=/evidence" \
+  uav-landing-sitl fixed-camera-left \
+  --takeoff-height-m 10.8 --detector classical --camera-recording dense --blackout-s 3
+```
+
+The command uses the default 300-second guest wall limit and default simulation
+gates. For a slower host, optionally add `-e SITL_MISSION_WALL_TIMEOUT_S=900`
+before the image name to extend the wrapper timeout. The mission also has an
+internal 180-second wall-clock guard. The waypoint option is
+omitted so visual guidance handles the full horizontal approach after the climb.
+
+Use logged yaw near visual guidance entry to verify the body-relative
+horizontal direction to the pad. The camera pitches with the aircraft during
+forward or backward acceleration and braking, and rolls with it during lateral
+maneuvers. Sensor tilt is the angle of the optical axis
+from world down. The off-axis angle to the pad is the angle between the optical
+axis and the camera-to-pad ray. Roll and pitch in `frames.csv` give a tilt
+estimate from the latest PX4 attitude. For capture-time tilt, match the Gazebo
+model quaternion (`qx,qy,qz,qw` in `truth.csv`) to the simulation timestamp
+of the image. Interpolate between bracketing pose samples when the stamps
+differ. Older trial files may contain position only.
+
+Run `tools/flight/check_blackout.py` and `tools/sitl/check_blackout_transport.py`
+on each trial directory, and score touchdown independently with
+`tools/evaluate_landing.py` as shown above.
+
 ### Camera recording and replay
 
 The default `--camera-recording sampled` requests an image roughly every third
