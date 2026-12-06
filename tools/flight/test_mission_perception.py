@@ -74,7 +74,9 @@ class MissionPerceptionTest(unittest.TestCase):
                     worker.requests = requests
                     worker.results = results
 
-                def run(_gazebo, _vehicle, observer, _bridge, watchdog, *_):
+                def run(_gazebo, _vehicle, observer, _bridge, watchdog, *_, **options):
+                    self.assertEqual(options["approach_offset_ne_m"], (0, 0))
+                    self.assertEqual(options["takeoff_height_m"], 2.8)
                     self.assertEqual(watchdog.lease_s, execution_lease_s)
                     pixels = bytes(640 * 480 * 3)
                     message = SimpleNamespace(width=640, height=480, step=1920, data=pixels)

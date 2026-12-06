@@ -80,6 +80,20 @@ class VehicleTelemetryTest(unittest.TestCase):
         self.assertEqual(self.vehicle.link.recv_match.call_count, 1)
         self.assertEqual(self.vehicle.attitude, (1, 0, 0))
 
+    def test_undefined_landed_state_does_not_refresh_cached_airborne_status(self):
+        extended = SimpleNamespace(**vars(attitude(0)))
+        extended.get_type = lambda: "EXTENDED_SYS_STATE"
+        extended.landed_state = 0
+        self.vehicle.landed = False
+        self.vehicle.received["EXTENDED_SYS_STATE"] = self.tick - 1
+        self.vehicle.link.recv_match.side_effect = [extended, None]
+        mav = SimpleNamespace(MAV_LANDED_STATE_UNDEFINED=0)
+        with patch.dict(self.vehicle.poll.__globals__, MAV=mav):
+            self.vehicle.poll(self.tick + 0.05, self.on_event)
+        self.assertIs(self.vehicle.landed, False)
+        self.assertEqual(self.vehicle.received["EXTENDED_SYS_STATE"], self.tick - 1)
+        self.on_event.assert_not_called()
+
     def test_startup_burst_requires_fresh_complete_telemetry_before_takeoff(self):
         self.vehicle.link.recv_match.return_value = attitude(1)
         self.vehicle.link.select.return_value = True

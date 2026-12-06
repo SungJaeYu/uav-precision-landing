@@ -116,7 +116,8 @@ limits=$out/acceptance.json
 cp "$flight/acceptance.json" "$limits"
 python3 "$flight/scene.py" "$world" \
     --spawn-xy "${SITL_SPAWN_EAST_M:-0}" "${SITL_SPAWN_NORTH_M:-0}" \
-    --ground-surface "${SITL_GROUND_SURFACE:-plain}"
+    --ground-surface "${SITL_GROUND_SURFACE:-plain}" \
+    --lighting "${SITL_LIGHTING:-clear}"
 g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -I"$project/include" \
     "$project/src/landing.cpp" "$flight/decision.cpp" -o "$work/decision"
 cd "$work"

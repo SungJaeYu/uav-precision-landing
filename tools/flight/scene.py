@@ -14,23 +14,34 @@ CAMERA_TOPIC = "/landing_flight/camera"
 VEHICLE = "landing_x500"
 PAD_X = 0.48
 PAD_Y = 0.32
-GROUND_SURFACES = ("plain", "concrete")
+GROUND_SURFACES = ("plain", "concrete", "grass")
+LIGHTING = ("clear", "overcast")
 PAD_CONTACT_TOPIC = (
     f"/world/{WORLD}/model/evaluation_pad/link/platform/sensor/platform_contact/contact"
 )
 
 
-def write_world(path, spawn_xy=(0, 0), ground_surface="plain"):
+def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear"):
     if ground_surface not in GROUND_SURFACES:
         raise ValueError(f"Unknown ground surface: {ground_surface}")
+    if lighting not in LIGHTING:
+        raise ValueError(f"Unknown lighting: {lighting}")
     x, y = spawn_xy
     tree = ET.parse(ROOT / "sim/pad/observation.sdf")
     world = tree.getroot().find("world")
     world.set("name", WORLD)
-    if ground_surface == "concrete":
+    if lighting == "overcast":
+        world.find("scene/ambient").text = "0.85 0.86 0.90 1"
+        world.find("scene/background").text = "0.62 0.65 0.69 1"
+        sun = world.find("light[@name='sun']")
+        sun.find("diffuse").text = "0.32 0.34 0.38 1"
+        ET.SubElement(sun, "specular").text = "0.08 0.08 0.09 1"
+        ET.SubElement(sun, "cast_shadows").text = "false"
+    if ground_surface != "plain":
+        albedo = f"{ground_surface}_ground/materials/{ground_surface}.png"
         ground_link = world.find("model[@name='ground']/link")
         ground_link.remove(ground_link.find("visual[@name='ground']"))
-        ground_link.append(ET.fromstring("""
+        ground_link.append(ET.fromstring(f"""
         <visual name="ground">
           <geometry>
             <mesh><uri>model://concrete_ground/meshes/surface.obj</uri></mesh>
@@ -40,7 +51,7 @@ def write_world(path, spawn_xy=(0, 0), ground_surface="plain"):
             <diffuse>1 1 1 1</diffuse>
             <pbr>
               <metal>
-                <albedo_map>model://concrete_ground/materials/concrete.png</albedo_map>
+                <albedo_map>model://{albedo}</albedo_map>
                 <roughness>1</roughness>
                 <metalness>0</metalness>
               </metal>
@@ -143,7 +154,9 @@ if __name__ == "__main__":
     parser.add_argument("--spawn-xy", type=float, nargs=2, default=(0, 0),
                         metavar=("EAST_M", "NORTH_M"))
     parser.add_argument("--ground-surface", choices=GROUND_SURFACES, default="plain")
+    parser.add_argument("--lighting", choices=LIGHTING, default="clear")
     args = parser.parse_args()
     if not all(map(isfinite, args.spawn_xy)):
         parser.error("--spawn-xy must contain finite coordinates")
-    write_world(args.output, args.spawn_xy, ground_surface=args.ground_surface)
+    write_world(args.output, args.spawn_xy, ground_surface=args.ground_surface,
+                lighting=args.lighting)

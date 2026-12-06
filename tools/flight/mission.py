@@ -49,7 +49,10 @@ TERMINAL_APPROACH_SPEED_M_S = 0.16
 LAND_HANDOFF_DWELL_NS = 300_000_000
 LAND_HANDOFF_MIN_DISTINCT_FRAMES = 3
 ATTITUDE_LIFETIME_S = 0.2
+AIRBORNE_STATE_LIFETIME_S = 0.5
 BLACKOUT_MIN_DESCENT_SPEED_M_S = 0.12
+DEFAULT_TAKEOFF_HEIGHT_M = 2.8
+NO_APPROACH_OFFSET = (0.0, 0.0)
 
 
 def stamp_ns(stamp):
@@ -275,11 +278,29 @@ def finish_evidence(watchdog, evidence, gazebo):
     log_expirations(watchdog, evidence)
 
 
-def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blackout_s, injected_fault):
+def transfer_arrived(position, target):
+    return (hypot(position.x - target[0], position.y - target[1]) < 0.12
+            and abs(position.z - target[2]) < 0.12
+            and hypot(position.vx, position.vy) < 0.15 and abs(position.vz) < 0.15)
+
+
+def approach_fault(vehicle, now):
+    fault = guidance_fault(vehicle, now)
+    if fault:
+        return fault
+    landed_received = vehicle.received.get("EXTENDED_SYS_STATE", float("-inf"))
+    if vehicle.landed is not False or now - landed_received >= AIRBORNE_STATE_LIFETIME_S:
+        return "px4_airborne_state_lost"
+    return None
+
+
+def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blackout_s, injected_fault,
+        *, approach_offset_ne_m=NO_APPROACH_OFFSET, takeoff_height_m=DEFAULT_TAKEOFF_HEIGHT_M):
     gazebo.on_observation_change = watchdog.clock_updated
     wall_started = time.monotonic()
     started_ns = None
     home = None
+    approach = None
     last_stream_request = last_mission_command = float("-inf")
     arm_requested = False
     phase = "prepare"
@@ -305,6 +326,7 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
     replay_until_ns = 0
     recovery_pending = False
     resume_frame_after_ns = 0
+    approach_arrival_ns = 0
     reached_deadline = False
     while time.monotonic() - wall_started < 180:
         tick = time.monotonic()
@@ -350,7 +372,7 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
                 evidence.event("controller", "blackout_end_px4_time_boot_ms",
                                vehicle.position.time_boot_ms)
             break
-        if phase in ("prepare", "takeoff") and telemetry_ready:
+        if phase in ("prepare", "takeoff", "approach") and telemetry_ready:
             telemetry_ready = telemetry_freshness_fault(vehicle, time.monotonic()) is None
         if not telemetry_ready:
             if phase == "guidance":
@@ -379,9 +401,9 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
                         "Hold", "telemetry_unavailable", "", "", "", *velocity,
                         publish_started, "", publish_realtime_ns,
                     ])
-            elif phase in ("takeoff", "land") and vehicle.mode == "OFFBOARD" and vehicle.armed:
+            elif phase in ("takeoff", "approach", "land") and vehicle.mode == "OFFBOARD" and vehicle.armed:
                 vehicle.setpoint(velocity=(0, 0, 0))
-            if phase == "guidance" or (phase == "takeoff" and arm_requested):
+            if phase in ("approach", "guidance") or (phase == "takeoff" and arm_requested):
                 fault = guidance_fault(vehicle, time.monotonic())
                 waiting_for_arm_or_land = phase == "takeoff" or (
                     land_handoff_requested_s is not None and vehicle.mode in ("LAND", "AUTO_LAND")
@@ -394,7 +416,10 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
             continue
         position = vehicle.position
         if phase == "prepare" and now_ns and position and image and vehicle.landed is True:
-            home = (position.x, position.y, position.z - 2.8)
+            home = (position.x, position.y, position.z - takeoff_height_m)
+            if approach_offset_ne_m != NO_APPROACH_OFFSET:
+                north, east = approach_offset_ne_m
+                approach = (home[0] + north, home[1] + east, home[2])
             warm_until = tick + 1.5
             phase = "takeoff"
             evidence.event("controller", "phase", phase)
@@ -409,10 +434,40 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
                     arm_requested = True
                 last_mission_command = tick
             if (vehicle.armed and vehicle.mode == "OFFBOARD" and vehicle.landed is False
-                    and abs(position.z - home[2]) < 0.12 and abs(position.vz) < 0.15):
+                    and abs(position.z - home[2]) < 0.12 and abs(position.vz) < 0.15
+                    and (approach is None or (transfer_arrived(position, home)
+                                              and approach_fault(vehicle, time.monotonic()) is None))):
                 was_airborne = True
+                phase = "approach" if approach is not None else "guidance"
+                evidence.event("controller", "phase", phase)
+        elif phase == "approach":
+            arrived = transfer_arrived(position, approach)
+            if arrived:
+                with gazebo.lock:
+                    approach_arrival_ns = max(now_ns, gazebo.clock_ns)
+            fault = approach_fault(vehicle, time.monotonic())
+            if fault:
+                if vehicle.mode == "OFFBOARD" and vehicle.armed:
+                    vehicle.setpoint(velocity=(0, 0, 0))
+                evidence.event("watchdog", "guidance_abort", fault)
+                raise RuntimeError(fault)
+            if arrived:
+                evidence.event("controller", "guidance_entry_north_m", position.x)
+                evidence.event("controller", "guidance_entry_east_m", position.y)
+                evidence.event("controller", "guidance_entry_down_m", position.z)
                 phase = "guidance"
                 evidence.event("controller", "phase", phase)
+            else:
+                @contextmanager
+                def transfer_current():
+                    nonlocal fault
+                    fault = approach_fault(vehicle, time.monotonic())
+                    yield fault is None
+
+                vehicle.setpoint(position=approach, send_guard=transfer_current)
+                if fault:
+                    evidence.event("watchdog", "guidance_abort", fault)
+                    raise RuntimeError(fault)
         if phase == "passive_stream_loss":
             if passive_mode_changed_ns is None and vehicle.mode != "OFFBOARD":
                 passive_mode_changed_ns = now_ns
@@ -456,9 +511,10 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
                         evidence.event("controller", "blackout_end_px4_time_boot_ms",
                                        position.time_boot_ms)
                     supply_frame = bool(image) and image[0].captured_ns >= blackout_end_ns
-            if resume_frame_after_ns:
+            fresh_frame_after_ns = max(resume_frame_after_ns, approach_arrival_ns)
+            if fresh_frame_after_ns:
                 supply_frame = (supply_frame and bool(image)
-                                and image[0].captured_ns > resume_frame_after_ns)
+                                and image[0].captured_ns > fresh_frame_after_ns)
             rejection = "missing_frame"
             new_observation = False
             if (not fresh_attitude or not supply_frame or tick >= alignment_valid_until
@@ -486,8 +542,12 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
             captured_ms = -1
             observation_reason = rejection
             if not supply_frame:
-                observation_reason = ("injected_image_blackout" if blackout_start_ns is not None
-                                      else "awaiting_post_fault_image")
+                if blackout_start_ns is not None:
+                    observation_reason = "injected_image_blackout"
+                elif fresh_frame_after_ns == approach_arrival_ns and approach_arrival_ns:
+                    observation_reason = "awaiting_post_approach_image"
+                else:
+                    observation_reason = "awaiting_post_fault_image"
             if last_observation is not None:
                 observation_reason = last_observation["reason"]
                 if fresh_attitude and last_observation["valid"]:
@@ -674,6 +734,11 @@ def main():
                         help="maximum wait for a decision process response")
     parser.add_argument("--blackout-s", type=float, default=0,
                         help="one simulated camera outage after the first Descend")
+    parser.add_argument("--approach-offset-ne-m", type=float, nargs=2, metavar=("NORTH", "EAST"),
+                        default=NO_APPROACH_OFFSET,
+                        help="fixed approach offset from local takeoff in meters")
+    parser.add_argument("--takeoff-height-m", type=float, default=DEFAULT_TAKEOFF_HEIGHT_M,
+                        help="height above local takeoff in meters, also used for the approach")
     parser.add_argument("--inject-fault",
                         choices=("stalled_guidance", "exited_bridge", "stalled_bridge", "px4_mode_loss",
                                  "setpoint_stream_loss", "previous_image_epoch", "aged_image",
@@ -688,6 +753,10 @@ def main():
         parser.error("--decision-timeout-s must be positive and finite")
     if not isfinite(args.blackout_s) or (args.blackout_s != 0 and args.blackout_s < 0.1):
         parser.error("--blackout-s must be zero or at least 0.1 seconds")
+    if not all(isfinite(offset) for offset in args.approach_offset_ne_m):
+        parser.error("--approach-offset-ne-m must contain finite offsets")
+    if not isfinite(args.takeoff_height_m) or args.takeoff_height_m <= 0:
+        parser.error("--takeoff-height-m must be positive and finite")
     if args.blackout_s and args.inject_fault:
         parser.error("test camera blackout and abort faults in separate trials")
     config = json.loads((ROOT / "sim/pad/camera.json").read_text())
@@ -715,13 +784,18 @@ def main():
         with drain_after_shutdown(watchdog, lambda: finish_evidence(watchdog, evidence, gazebo)):
             evidence.event("controller", "detector", args.detector)
             evidence.event("controller", "land_handoff_height_m", LAND_HANDOFF_HEIGHT_M)
+            north, east = args.approach_offset_ne_m
+            evidence.event("controller", "approach_offset_north_m", north)
+            evidence.event("controller", "approach_offset_east_m", east)
+            evidence.event("controller", "takeoff_height_m", args.takeoff_height_m)
             evidence.event("watchdog", "execution_lease_s", args.execution_lease_s)
             evidence.event("watchdog", "decision_timeout_s", args.decision_timeout_s)
             try:
                 if not observer.ready(timeout=5):
                     raise RuntimeError("initial perception worker did not start")
                 run(gazebo, vehicle, observer, bridge, watchdog, evidence,
-                    limits["timeout_s"] + 1.0, args.blackout_s, args.inject_fault)
+                    limits["timeout_s"] + 1.0, args.blackout_s, args.inject_fault,
+                    approach_offset_ne_m=(north, east), takeoff_height_m=args.takeoff_height_m)
             except Exception:
                 if (vehicle.armed and vehicle.mode == "OFFBOARD"
                         and evidence.states.get(("controller", "phase")) != "passive_stream_loss"):

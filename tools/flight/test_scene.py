@@ -18,7 +18,7 @@ class FlightSceneTest(unittest.TestCase):
             default = Path(directory) / "default.sdf"
             explicit = Path(directory) / "plain.sdf"
             write_world(default, (0.4, -0.8))
-            write_world(explicit, (0.4, -0.8), ground_surface="plain")
+            write_world(explicit, (0.4, -0.8), ground_surface="plain", lighting="clear")
             self.assertEqual(default.read_bytes(), explicit.read_bytes())
 
             fixture = ET.parse(ROOT / "sim/pad/observation.sdf")
@@ -54,3 +54,61 @@ class FlightSceneTest(unittest.TestCase):
             actual_link.remove(visual)
             actual_link.append(expected.find(GROUND_VISUAL))
             self.assertEqual(ET.tostring(expected), ET.tostring(actual))
+
+    def test_grass_cli_uses_existing_mesh_and_changes_only_albedo_vs_concrete(self):
+        with TemporaryDirectory() as directory:
+            concrete = Path(directory) / "concrete.sdf"
+            grass = Path(directory) / "grass.sdf"
+            write_world(concrete, ground_surface="concrete")
+            subprocess.run(
+                [sys.executable, str(ROOT / "tools/flight/scene.py"), str(grass),
+                 "--ground-surface", "grass"],
+                check=True, cwd=directory,
+            )
+            expected = ET.parse(concrete).getroot()
+            actual = ET.parse(grass).getroot()
+            albedo = f"{GROUND_VISUAL}/material/pbr/metal/albedo_map"
+            uri = actual.findtext(albedo)
+            self.assertEqual(uri, "model://grass_ground/materials/grass.png")
+            asset = ROOT / "sim/pad" / uri.removeprefix("model://")
+            self.assertTrue(asset.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+            actual.find(albedo).text = expected.findtext(albedo)
+            self.assertEqual(ET.tostring(expected), ET.tostring(actual))
+
+    def test_overcast_cli_changes_only_lighting_for_plain_and_grass(self):
+        for surface in ("plain", "grass"):
+            with self.subTest(surface=surface), TemporaryDirectory() as directory:
+                clear = Path(directory) / "clear.sdf"
+                overcast = Path(directory) / "overcast.sdf"
+                write_world(clear, ground_surface=surface)
+                subprocess.run(
+                    [sys.executable, str(ROOT / "tools/flight/scene.py"), str(overcast),
+                     "--ground-surface", surface, "--lighting", "overcast"],
+                    check=True, cwd=directory,
+                )
+                expected = ET.parse(clear).getroot()
+                actual = ET.parse(overcast).getroot()
+                sun_path = "world/light[@name='sun']"
+                ambient_path = "world/scene/ambient"
+                self.assertGreater(
+                    float(actual.findtext(ambient_path).split()[0]),
+                    float(expected.findtext(ambient_path).split()[0]),
+                )
+                self.assertLess(
+                    float(actual.findtext(f"{sun_path}/diffuse").split()[0]),
+                    float(expected.findtext(f"{sun_path}/diffuse").split()[0]),
+                )
+                self.assertEqual(actual.findtext(f"{sun_path}/cast_shadows"), "false")
+                world = actual.find("world")
+                for path in ("world/scene", sun_path):
+                    node = actual.find(path)
+                    index = list(world).index(node)
+                    world.remove(node)
+                    world.insert(index, expected.find(path))
+                self.assertEqual(ET.tostring(expected), ET.tostring(actual))
+
+    def test_unknown_controls_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Unknown ground surface"):
+            write_world(None, ground_surface="wood")
+        with self.assertRaisesRegex(ValueError, "Unknown lighting"):
+            write_world(None, lighting="night")

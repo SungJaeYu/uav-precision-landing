@@ -67,6 +67,9 @@ class Vehicle:
 
         for message in messages:
             kind = message.get_type()
+            if (kind == "EXTENDED_SYS_STATE"
+                    and message.landed_state == MAV.MAV_LANDED_STATE_UNDEFINED):
+                continue
             # The UDP receiver has no arrival timestamps. Use the earlier poll
             # boundary so delayed processing cannot give buffered data a new lease.
             self.received[kind] = received_before
@@ -78,9 +81,8 @@ class Vehicle:
                 on_event("px4", "mode", self.mode)
                 on_event("px4", "armed", str(self.armed).lower())
             elif kind == "EXTENDED_SYS_STATE":
-                if message.landed_state != MAV.MAV_LANDED_STATE_UNDEFINED:
-                    self.landed = message.landed_state == MAV.MAV_LANDED_STATE_ON_GROUND
-                    on_event("px4", "landed", str(self.landed).lower())
+                self.landed = message.landed_state == MAV.MAV_LANDED_STATE_ON_GROUND
+                on_event("px4", "landed", str(self.landed).lower())
             elif kind == "ATTITUDE":
                 self.attitude = message.roll, message.pitch, message.yaw
             elif kind == "LOCAL_POSITION_NED":
@@ -119,16 +121,17 @@ class Vehicle:
                        | MAV.POSITION_TARGET_TYPEMASK_AZ_IGNORE
                        | MAV.POSITION_TARGET_TYPEMASK_YAW_IGNORE
                        | MAV.POSITION_TARGET_TYPEMASK_YAW_RATE_IGNORE)
-        if position is None:
-            mask = (ignored_aux | MAV.POSITION_TARGET_TYPEMASK_X_IGNORE
-                    | MAV.POSITION_TARGET_TYPEMASK_Y_IGNORE | MAV.POSITION_TARGET_TYPEMASK_Z_IGNORE)
-        else:
-            mask = (ignored_aux | MAV.POSITION_TARGET_TYPEMASK_VX_IGNORE
-                    | MAV.POSITION_TARGET_TYPEMASK_VY_IGNORE | MAV.POSITION_TARGET_TYPEMASK_VZ_IGNORE)
         with self.send_lock:
             with send_guard() if send_guard else nullcontext(True) as authorized:
                 if not authorized:
+                    position = None
                     velocity = (0, 0, 0)
+                if position is None:
+                    mask = (ignored_aux | MAV.POSITION_TARGET_TYPEMASK_X_IGNORE
+                            | MAV.POSITION_TARGET_TYPEMASK_Y_IGNORE | MAV.POSITION_TARGET_TYPEMASK_Z_IGNORE)
+                else:
+                    mask = (ignored_aux | MAV.POSITION_TARGET_TYPEMASK_VX_IGNORE
+                            | MAV.POSITION_TARGET_TYPEMASK_VY_IGNORE | MAV.POSITION_TARGET_TYPEMASK_VZ_IGNORE)
                 self.link.mav.set_position_target_local_ned_send(
                     int((time.monotonic() - self.started) * 1000), 1, 1, MAV.MAV_FRAME_LOCAL_NED, mask,
                     *(position or (0, 0, 0)), *(velocity or (0, 0, 0)), 0, 0, 0, 0, 0,

@@ -179,6 +179,47 @@ detector, and pass `--camera-recording dense --blackout-s 3` to both trials.
 Compare images with similar camera height and pad position, then run the
 blackout transport checker and touchdown evaluator on each trial.
 
+Set `SITL_GROUND_SURFACE=grass` for a second ground texture with grass
+blades, clumps and pale, broken-edged patches over a soil band. The generator
+and its bundled PNG live in `sim/pad/grass_ground/`. The pattern is a flat
+visual material. Use `SITL_LIGHTING=overcast` to raise the ambient contribution,
+reduce direct sunlight and disable sun shadows in the rendered camera view.
+Lighting defaults to `clear` and can be selected independently of the surface.
+
+### Distant takeoff and visual handoff
+
+`SITL_SPAWN_EAST_M` and `SITL_SPAWN_NORTH_M` place the vehicle in the
+Gazebo world. The default launch is 0.58 m horizontally from the pad. The
+mission first climbs vertically by `--takeoff-height-m` (default 2.8 m).
+An optional `--approach-offset-ne-m NORTH EAST` then moves to one supplied
+local waypoint at the takeoff altitude. The two waypoint numbers are in
+north/east order relative to the launch point. By default both are zero and
+the mission goes directly from takeoff to visual guidance.
+
+For the 12 m example, add these options **before** the Docker image name:
+
+```sh
+-e SITL_SPAWN_EAST_M=-8.005281374 -e SITL_SPAWN_NORTH_M=-8.165281374 \
+-e SITL_GROUND_SURFACE=grass -e SITL_LIGHTING=overcast
+```
+
+Append the mission options **after** the trial name:
+
+```sh
+--takeoff-height-m 7.5 --approach-offset-ne-m 8.485281374 6.085281374 \
+--detector classical --camera-recording dense --blackout-s 3
+```
+
+The waypoint leaves a nominal 2.40 m horizontal offset from the pad at visual
+handoff. Moving through the waypoint leg uses PX4 local position. At stable
+arrival the mission checks current flight status and records the guidance entry
+position in `events.csv`. Visual guidance requires a capture newer than arrival.
+Use Gazebo `truth.csv` to measure actual launch, handoff and contact positions.
+For an out-of-view trial use the same launch coordinates with default altitude
+and zero waypoint offset, and omit the blackout injection. Enable packet capture
+with `-e SITL_CAPTURE_BLACKOUT=1` to inspect the neutral velocity packets.
+Record the terminal reason separately from touchdown.
+
 ### Camera recording and replay
 
 The default `--camera-recording sampled` requests an image roughly every third
