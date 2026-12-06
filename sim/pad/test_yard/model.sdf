@@ -1,0 +1,471 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <model name="test_yard">
+    <static>true</static>
+    <link name="site_visuals">
+      <!-- Walkable surfaces share the existing ground collision. -->
+      <visual name="maintenance_lane">
+        <cast_shadows>false</cast_shadows>
+        <geometry><mesh><uri>model://test_yard/meshes/maintenance_lane.obj</uri></mesh></geometry>
+        <material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness><albedo_map>model://test_yard/materials/compacted_gravel.png</albedo_map></metal></pbr></material>
+      </visual>
+      <visual name="pad_apron">
+        <cast_shadows>false</cast_shadows>
+        <geometry><mesh><uri>model://test_yard/meshes/pad_apron.obj</uri></mesh></geometry>
+        <material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness><albedo_map>model://test_yard/materials/light_aggregate.png</albedo_map></metal></pbr></material>
+      </visual>
+      <visual name="launch_wear">
+        <pose>-8.00528 -8.16528 0 0 0 0</pose>
+        <cast_shadows>false</cast_shadows>
+        <geometry><mesh><uri>model://test_yard/meshes/launch_wear.obj</uri></mesh></geometry>
+        <material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness><albedo_map>model://test_yard/materials/worn_grass.png</albedo_map></metal></pbr></material>
+      </visual>
+      <!-- Utility shed with folded metal cladding and roof seams. -->
+      <visual name="shed_plinth">
+        <pose>-6.925 -0.7 0.05 0 0 0</pose>
+        <geometry><box><size>2.35 3.3 0.1</size></box></geometry>
+        <material><ambient>0.4 0.405 0.38 1</ambient><diffuse>0.4 0.405 0.38 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_cladding">
+        <geometry><mesh><uri>model://test_yard/meshes/shed_shell.obj</uri></mesh></geometry>
+        <material><ambient>0.51 0.55 0.46 1</ambient><diffuse>0.51 0.55 0.46 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_south_seam_0">
+        <pose>-7.95 -2.32 1.21218 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 2.22436</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_north_seam_0">
+        <pose>-7.95 0.92 1.21218 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 2.22436</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_south_seam_1">
+        <pose>-7.695 -2.32 1.19484 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 2.18968</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_north_seam_1">
+        <pose>-7.695 0.92 1.19484 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 2.18968</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_south_seam_2">
+        <pose>-7.44 -2.32 1.1775 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 2.155</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_north_seam_2">
+        <pose>-7.44 0.92 1.1775 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 2.155</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_south_seam_3">
+        <pose>-7.185 -2.32 1.16016 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 2.12032</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_north_seam_3">
+        <pose>-7.185 0.92 1.16016 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 2.12032</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_south_seam_4">
+        <pose>-6.93 -2.32 1.14282 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 2.08564</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_north_seam_4">
+        <pose>-6.93 0.92 1.14282 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 2.08564</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_south_seam_5">
+        <pose>-6.675 -2.32 1.12548 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 2.05096</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_north_seam_5">
+        <pose>-6.675 0.92 1.12548 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 2.05096</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_south_seam_6">
+        <pose>-6.42 -2.32 1.10814 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 2.01628</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_north_seam_6">
+        <pose>-6.42 0.92 1.10814 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 2.01628</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_south_seam_7">
+        <pose>-6.165 -2.32 1.0908 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 1.9816</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_north_seam_7">
+        <pose>-6.165 0.92 1.0908 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 1.9816</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_south_seam_8">
+        <pose>-5.91 -2.32 1.07346 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 1.94692</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_north_seam_8">
+        <pose>-5.91 0.92 1.07346 0 0 0</pose>
+        <geometry><box><size>0.026 0.02 1.94692</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_west_seam_0">
+        <pose>-8.075 -2.2 1.22 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 2.24</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_east_seam_0">
+        <pose>-5.775 -2.2 1.065 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 1.93</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_west_seam_1">
+        <pose>-8.075 -1.9 1.22 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 2.24</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_east_seam_1">
+        <pose>-5.775 -1.9 1.065 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 1.93</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_west_seam_2">
+        <pose>-8.075 -1.6 1.22 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 2.24</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_east_seam_2">
+        <pose>-5.775 -1.6 1.065 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 1.93</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_west_seam_3">
+        <pose>-8.075 -1.3 1.22 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 2.24</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_east_seam_3">
+        <pose>-5.775 -1.3 1.065 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 1.93</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_west_seam_4">
+        <pose>-8.075 -1 1.22 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 2.24</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_east_seam_4">
+        <pose>-5.775 -1 1.065 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 1.93</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_west_seam_5">
+        <pose>-8.075 -0.7 1.22 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 2.24</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_east_seam_5">
+        <pose>-5.775 -0.7 1.065 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 1.93</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_west_seam_6">
+        <pose>-8.075 -0.4 1.22 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 2.24</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_east_seam_6">
+        <pose>-5.775 -0.4 1.065 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 1.93</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_west_seam_7">
+        <pose>-8.075 -0.1 1.22 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 2.24</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_west_seam_8">
+        <pose>-8.075 0.2 1.22 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 2.24</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_west_seam_9">
+        <pose>-8.075 0.5 1.22 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 2.24</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_west_seam_10">
+        <pose>-8.075 0.8 1.22 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 2.24</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="shed_east_seam_10">
+        <pose>-5.775 0.8 1.065 0 0 0</pose>
+        <geometry><box><size>0.02 0.026 1.93</size></box></geometry>
+        <material><ambient>0.34 0.38 0.3 1</ambient><diffuse>0.34 0.38 0.3 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="roof_sheet">
+        <pose>-6.925 -0.7 2.238 0 0.135 0</pose>
+        <geometry><box><size>2.72 3.56 0.1</size></box></geometry>
+        <material><ambient>0.225 0.26 0.235 1</ambient><diffuse>0.225 0.26 0.235 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="standing_roof_seam_0">
+        <pose>-6.918 -2.31 2.297 0 0.135 0</pose>
+        <geometry><box><size>2.69 0.02 0.02</size></box></geometry>
+        <material><ambient>0.275 0.3 0.26 1</ambient><diffuse>0.275 0.3 0.26 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="standing_roof_seam_1">
+        <pose>-6.918 -1.96 2.297 0 0.135 0</pose>
+        <geometry><box><size>2.69 0.02 0.02</size></box></geometry>
+        <material><ambient>0.275 0.3 0.26 1</ambient><diffuse>0.275 0.3 0.26 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="standing_roof_seam_2">
+        <pose>-6.918 -1.61 2.297 0 0.135 0</pose>
+        <geometry><box><size>2.69 0.02 0.02</size></box></geometry>
+        <material><ambient>0.275 0.3 0.26 1</ambient><diffuse>0.275 0.3 0.26 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="standing_roof_seam_3">
+        <pose>-6.918 -1.26 2.297 0 0.135 0</pose>
+        <geometry><box><size>2.69 0.02 0.02</size></box></geometry>
+        <material><ambient>0.275 0.3 0.26 1</ambient><diffuse>0.275 0.3 0.26 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="standing_roof_seam_4">
+        <pose>-6.918 -0.91 2.297 0 0.135 0</pose>
+        <geometry><box><size>2.69 0.02 0.02</size></box></geometry>
+        <material><ambient>0.275 0.3 0.26 1</ambient><diffuse>0.275 0.3 0.26 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="standing_roof_seam_5">
+        <pose>-6.918 -0.56 2.297 0 0.135 0</pose>
+        <geometry><box><size>2.69 0.02 0.02</size></box></geometry>
+        <material><ambient>0.275 0.3 0.26 1</ambient><diffuse>0.275 0.3 0.26 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="standing_roof_seam_6">
+        <pose>-6.918 -0.21 2.297 0 0.135 0</pose>
+        <geometry><box><size>2.69 0.02 0.02</size></box></geometry>
+        <material><ambient>0.275 0.3 0.26 1</ambient><diffuse>0.275 0.3 0.26 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="standing_roof_seam_7">
+        <pose>-6.918 0.14 2.297 0 0.135 0</pose>
+        <geometry><box><size>2.69 0.02 0.02</size></box></geometry>
+        <material><ambient>0.275 0.3 0.26 1</ambient><diffuse>0.275 0.3 0.26 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="standing_roof_seam_8">
+        <pose>-6.918 0.49 2.297 0 0.135 0</pose>
+        <geometry><box><size>2.69 0.02 0.02</size></box></geometry>
+        <material><ambient>0.275 0.3 0.26 1</ambient><diffuse>0.275 0.3 0.26 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="standing_roof_seam_9">
+        <pose>-6.918 0.84 2.297 0 0.135 0</pose>
+        <geometry><box><size>2.69 0.02 0.02</size></box></geometry>
+        <material><ambient>0.275 0.3 0.26 1</ambient><diffuse>0.275 0.3 0.26 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="door">
+        <pose>-5.741 0.19 1.04 0 0 0</pose>
+        <geometry><box><size>0.055 0.88 1.88</size></box></geometry>
+        <material><ambient>0.31 0.36 0.31 1</ambient><diffuse>0.31 0.36 0.31 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="door_north_jamb">
+        <pose>-5.756 0.655 1.04 0 0 0</pose>
+        <geometry><box><size>0.06 0.05 1.88</size></box></geometry>
+        <material><ambient>0.245 0.27 0.23 1</ambient><diffuse>0.245 0.27 0.23 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="door_south_jamb">
+        <pose>-5.756 -0.275 1.04 0 0 0</pose>
+        <geometry><box><size>0.06 0.05 1.88</size></box></geometry>
+        <material><ambient>0.245 0.27 0.23 1</ambient><diffuse>0.245 0.27 0.23 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="door_header">
+        <pose>-5.756 0.19 2 0 0 0</pose>
+        <geometry><box><size>0.06 0.98 0.04</size></box></geometry>
+        <material><ambient>0.245 0.27 0.23 1</ambient><diffuse>0.245 0.27 0.23 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="door_pull">
+        <pose>-5.69 0.5 1.02 0 0 0</pose>
+        <geometry><box><size>0.047 0.115 0.025</size></box></geometry>
+        <material><ambient>0.42 0.43 0.385 1</ambient><diffuse>0.42 0.43 0.385 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="vent_housing">
+        <pose>-5.761 -1.41 1.68 0 0 0</pose>
+        <geometry><box><size>0.045 0.49 0.24</size></box></geometry>
+        <material><ambient>0.27 0.31 0.255 1</ambient><diffuse>0.27 0.31 0.255 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="vent_louver_0">
+        <pose>-5.728 -1.41 1.602 0 0 0</pose>
+        <geometry><box><size>0.026 0.445 0.022</size></box></geometry>
+        <material><ambient>0.38 0.41 0.355 1</ambient><diffuse>0.38 0.41 0.355 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="vent_louver_1">
+        <pose>-5.728 -1.41 1.654 0 0 0</pose>
+        <geometry><box><size>0.026 0.445 0.022</size></box></geometry>
+        <material><ambient>0.38 0.41 0.355 1</ambient><diffuse>0.38 0.41 0.355 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="vent_louver_2">
+        <pose>-5.728 -1.41 1.706 0 0 0</pose>
+        <geometry><box><size>0.026 0.445 0.022</size></box></geometry>
+        <material><ambient>0.38 0.41 0.355 1</ambient><diffuse>0.38 0.41 0.355 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="vent_louver_3">
+        <pose>-5.728 -1.41 1.758 0 0 0</pose>
+        <geometry><box><size>0.026 0.445 0.022</size></box></geometry>
+        <material><ambient>0.38 0.41 0.355 1</ambient><diffuse>0.38 0.41 0.355 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <!-- Galvanized rail fence and gate held open towards the north. -->
+      <visual name="fence_post_0">
+        <pose>-8 2.1 0.55 0 0 0</pose>
+        <geometry><box><size>0.08 0.08 1.1</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_post_cap_0">
+        <pose>-8 2.1 1.1125 0 0 0</pose>
+        <geometry><box><size>0.09 0.09 0.025</size></box></geometry>
+        <material><ambient>0.53 0.55 0.53 1</ambient><diffuse>0.53 0.55 0.53 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_post_1">
+        <pose>-6.48 2.1 0.55 0 0 0</pose>
+        <geometry><box><size>0.08 0.08 1.1</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_post_cap_1">
+        <pose>-6.48 2.1 1.1125 0 0 0</pose>
+        <geometry><box><size>0.09 0.09 0.025</size></box></geometry>
+        <material><ambient>0.53 0.55 0.53 1</ambient><diffuse>0.53 0.55 0.53 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_post_2">
+        <pose>-4.95 2.1 0.55 0 0 0</pose>
+        <geometry><box><size>0.08 0.08 1.1</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_post_cap_2">
+        <pose>-4.95 2.1 1.1125 0 0 0</pose>
+        <geometry><box><size>0.09 0.09 0.025</size></box></geometry>
+        <material><ambient>0.53 0.55 0.53 1</ambient><diffuse>0.53 0.55 0.53 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_post_3">
+        <pose>-3.35 2.1 0.55 0 0 0</pose>
+        <geometry><box><size>0.08 0.08 1.1</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_post_cap_3">
+        <pose>-3.35 2.1 1.1125 0 0 0</pose>
+        <geometry><box><size>0.09 0.09 0.025</size></box></geometry>
+        <material><ambient>0.53 0.55 0.53 1</ambient><diffuse>0.53 0.55 0.53 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_post_4">
+        <pose>-1.32 2.1 0.55 0 0 0</pose>
+        <geometry><box><size>0.08 0.08 1.1</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_post_cap_4">
+        <pose>-1.32 2.1 1.1125 0 0 0</pose>
+        <geometry><box><size>0.09 0.09 0.025</size></box></geometry>
+        <material><ambient>0.53 0.55 0.53 1</ambient><diffuse>0.53 0.55 0.53 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_rail_0_0">
+        <pose>-7.24 2.1 0.32 0 0 0</pose>
+        <geometry><box><size>1.44 0.043 0.044</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_rail_0_1">
+        <pose>-7.24 2.1 0.6 0 0 0</pose>
+        <geometry><box><size>1.44 0.043 0.044</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_rail_0_2">
+        <pose>-7.24 2.1 0.88 0 0 0</pose>
+        <geometry><box><size>1.44 0.043 0.044</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_rail_1_0">
+        <pose>-5.715 2.1 0.32 0 0 0</pose>
+        <geometry><box><size>1.45 0.043 0.044</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_rail_1_1">
+        <pose>-5.715 2.1 0.6 0 0 0</pose>
+        <geometry><box><size>1.45 0.043 0.044</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_rail_1_2">
+        <pose>-5.715 2.1 0.88 0 0 0</pose>
+        <geometry><box><size>1.45 0.043 0.044</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_rail_2_0">
+        <pose>-2.335 2.1 0.32 0 0 0</pose>
+        <geometry><box><size>1.95 0.043 0.044</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_rail_2_1">
+        <pose>-2.335 2.1 0.6 0 0 0</pose>
+        <geometry><box><size>1.95 0.043 0.044</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="fence_rail_2_2">
+        <pose>-2.335 2.1 0.88 0 0 0</pose>
+        <geometry><box><size>1.95 0.043 0.044</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="open_gate_rail_0">
+        <pose>-4.95 2.8625 0.32 0 0 0</pose>
+        <geometry><box><size>0.043 1.445 0.044</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="open_gate_rail_1">
+        <pose>-4.95 2.8625 0.6 0 0 0</pose>
+        <geometry><box><size>0.043 1.445 0.044</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="open_gate_rail_2">
+        <pose>-4.95 2.8625 0.88 0 0 0</pose>
+        <geometry><box><size>0.043 1.445 0.044</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="open_gate_latch_stile">
+        <pose>-4.95 3.61 0.6 0 0 0</pose>
+        <geometry><box><size>0.055 0.05 0.68</size></box></geometry>
+        <material><ambient>0.44 0.46 0.44 1</ambient><diffuse>0.44 0.46 0.44 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="cone_base_0">
+        <pose>-0.82 -1.72 0.021 0 0 0</pose>
+        <geometry><box><size>0.28 0.28 0.03</size></box></geometry>
+        <material><ambient>0.12 0.13 0.11 1</ambient><diffuse>0.12 0.13 0.11 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="cone_0">
+        <pose>-0.82 -1.72 0.036 0 0 0</pose>
+        <geometry><mesh><uri>model://test_yard/meshes/traffic_cone.obj</uri></mesh></geometry>
+        <material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness><albedo_map>model://test_yard/materials/traffic_cone.png</albedo_map></metal></pbr></material>
+      </visual>
+      <visual name="cone_base_1">
+        <pose>1.78 -1.73 0.021 0 0 0</pose>
+        <geometry><box><size>0.28 0.28 0.03</size></box></geometry>
+        <material><ambient>0.12 0.13 0.11 1</ambient><diffuse>0.12 0.13 0.11 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="cone_1">
+        <pose>1.78 -1.73 0.036 0 0 0</pose>
+        <geometry><mesh><uri>model://test_yard/meshes/traffic_cone.obj</uri></mesh></geometry>
+        <material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness><albedo_map>model://test_yard/materials/traffic_cone.png</albedo_map></metal></pbr></material>
+      </visual>
+      <visual name="cone_base_2">
+        <pose>1.77 1.66 0.021 0 0 0</pose>
+        <geometry><box><size>0.28 0.28 0.03</size></box></geometry>
+        <material><ambient>0.12 0.13 0.11 1</ambient><diffuse>0.12 0.13 0.11 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness></metal></pbr></material>
+      </visual>
+      <visual name="cone_2">
+        <pose>1.77 1.66 0.036 0 0 0</pose>
+        <geometry><mesh><uri>model://test_yard/meshes/traffic_cone.obj</uri></mesh></geometry>
+        <material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><pbr><metal><roughness>0.92</roughness><metalness>0</metalness><albedo_map>model://test_yard/materials/traffic_cone.png</albedo_map></metal></pbr></material>
+      </visual>
+    </link>
+  </model>
+</sdf>

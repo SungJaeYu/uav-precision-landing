@@ -1,4 +1,4 @@
-# Synthetic perception benchmark
+# Synthetic perception benchmark for marked landing pads
 
 Run from the repository root with Python, NumPy, OpenCV with ArUco, PyTorch and ONNX installed. The recorded run used Python 3.11, OpenCV 4.8.0 and PyTorch 2.7.0 on macOS arm64. Both PyTorch and OpenCV used one CPU thread.
 
@@ -68,3 +68,48 @@ The replay uses the archived attitude for camera alignment and applies both back
 The Gazebo-like model accepted all 27 archived guidance images from flight05. ArUco also accepted all 27, and the original learned model accepted nine. The candidate and ArUco had a median position disagreement of 0.79 mm on the 27 paired observations. Replay wall-time measurements were taken under concurrent host load and exhibited large spikes across all backends.
 
 On a separate 150-frame synthetic holdout, the candidate accepted 57 of 90 target-present images and rejected all 60 absent-marker or wrong-ID images. Its eager and OpenCV DNN observation records agreed on every frame. OpenCV DNN observation p95 was 8.23 ms and all 150 frames stayed within the 50 ms processing budget on this host run.
+
+## Recovery near the image boundary
+
+The learned runtime uses the original model, confidence threshold and pose gates. The first inference keeps its original behavior away from the image boundary. A proposed quadrilateral near a boundary must match the ordered marker payload and black border, with a visible quiet zone on all sides. If the first inference yields no usable corners, it retries with a constant margin on all sides that preserves the input aspect ratio. It maps the new corners back into the source image and applies the same boundary check using only original pixels. Stage timings include primary boundary verification, both model passes when a retry occurs, and retry overhead for padding, coordinate handling, and pixel checks.
+
+In replay of the four previously failed p2 learned flights, detections increased from 0 to 292 of 575 archived guidance frames. ArUco accepted 452 frames, including every recovered learned detection. Per-run median position disagreement between the learned backend and ArUco was 1.10 to 1.20 cm. Detection counts and median position agreement held for p2 run 3, the five p1 learned archives, flight05, and flight13. Replay measures observations along recorded trajectories.
+
+The synthetic regression uses Gazebo-like renderer seeds 104000 through 104023. It translates complete markers to within 10 or 30 pixels of the four image boundaries, chooses different incorrect IDs by seed and side, and translates partly clipped targets beyond the frame by 2, 8, 16, or 32 pixels. It also checks centered and absent targets. The model and renderer use no flight image inputs.
+
+| Accepted observations | Frames | First inference only | Boundary verification and retry |
+|---|---:|---:|---:|
+| Centered target | 24 | 23 | 23 |
+| Complete boundary target | 192 | 20 | 55 |
+| Absent target | 96 | 0 | 0 |
+| Wrong ID | 96 | 2 | 0 |
+| Clipped target | 384 | 9 | 0 |
+
+For accepted complete boundary targets, the median of the largest ordered corner error per frame was 0.96 pixels with boundary handling and 1.04 pixels with the first pass alone. The corresponding 95th percentiles were 1.78 and 26.72 pixels. The primary wrong-ID and clipped cases also have focused ONNX regression tests in `tools.benchmark.test_perception`.
+
+To recreate the synthetic regression and archived-frame comparisons, run the following from the repository root. Repeat `--archive` for other recordings.
+
+```sh
+(
+  mkdir -p build/benchmark/boundary-validation
+  matrix=build/sitl-evidence/matrix-2026-12-06
+  set --
+  for dir in "$matrix"/p2-r[1-5]-learned "$matrix"/p1-r[1-5]-learned \
+             build/sitl-evidence/flight05 build/sitl-evidence/flight13-learned-final
+  do
+    set -- "$@" --archive "$dir"
+  done
+  python -B -m tools.benchmark.boundary_validation "$@" \
+    --report build/benchmark/boundary-validation/paired.json
+)
+```
+
+On the synthetic holdout with seeds 119000 through 119023, complete boundary targets accepted increased from 24 to 41 of 188. Four translated fixtures also extended past a perpendicular boundary and were excluded from the complete-target count. Centered targets held at 22 of 24. Neither learned backend accepted any of the 96 absent or 96 wrong-ID images. The first pass accepted 10 of 384 clipped images, and the revised runtime accepted zero. The 95th percentile of maximum ordered corner error on accepted complete boundary targets fell from 32.99 to 1.92 pixels. The runtime was frozen before this holdout.
+
+To reproduce the holdout from the same directory, run the following command.
+
+```sh
+mkdir -p build/benchmark/boundary-validation
+python -B -m tools.benchmark.boundary_validation --first-seed 119000 \
+  --report build/benchmark/boundary-validation/holdout.json
+```

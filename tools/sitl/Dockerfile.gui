@@ -1,0 +1,8 @@
+ARG SITL_IMAGE=uav-landing-sitl
+FROM ${SITL_IMAGE}
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends novnc websockify x11-utils x11vnc xvfb \
+    && rm -rf /var/lib/apt/lists/*
+
+ENTRYPOINT ["bash", "/project/tools/sitl/view_test_yard.sh"]

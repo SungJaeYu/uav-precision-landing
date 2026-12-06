@@ -1,15 +1,28 @@
 """Bound the decision response and lease for companion velocity intents."""
 
+from collections import namedtuple
+from contextlib import contextmanager, nullcontext
 import os
 import selectors
 import subprocess
 from queue import SimpleQueue
-from threading import Condition, Thread
+from threading import Event, RLock, Thread
 import time
 
 
+LeaseExpiration = namedtuple("LeaseExpiration", (
+    "cause", "checked_by", "publish_started_s", "publish_returned_s",
+    "deadline_s", "decision_s", "zero_send_started_s", "zero_send_returned_s",
+    "control_stage", "stage_started_s", "control_tick_s",
+))
+
+DEFAULT_EXECUTION_LEASE_S = 0.20
+DEFAULT_DECISION_TIMEOUT_S = 0.10
+AIRBORNE_STATE_LIFETIME_S = 0.5
+
+
 class DecisionBridge:
-    def __init__(self, path, timeout=0.10):
+    def __init__(self, path, timeout=DEFAULT_DECISION_TIMEOUT_S):
         self.path = path
         self.timeout = timeout
 
@@ -57,13 +70,16 @@ class DecisionBridge:
 class VelocityWatchdog:
     """Send a zero setpoint independently when the latest intent expires."""
 
-    def __init__(self, send, lease_s=0.20):
+    def __init__(self, send, lease_s=DEFAULT_EXECUTION_LEASE_S, *, control_timing=None):
         self.send = send
         self.lease_s = lease_s
-        self.condition = Condition()
+        self.control_timing = control_timing
+        self.condition = RLock()
+        self.changed = Event()
         self.stop = False
         self.execution_deadline = None
         self.observation_deadline = None
+        self.observation_current = None
         self.expirations = SimpleQueue()
         self.neutral = True
         self.expired = False
@@ -73,23 +89,42 @@ class VelocityWatchdog:
         self.thread.start()
         return self
 
-    def publish(self, velocity, *, observation_remaining_s=None):
+    def publish(self, velocity, *, observation_deadline_s=None, observation_current=None):
         with self.condition:
             now = time.monotonic()
-            self._expire_due(now)
+            self._expire_due(now, "publish")
             if self.expired:
                 raise RuntimeError("companion velocity intent expired")
-            if observation_remaining_s is not None and observation_remaining_s <= 0:
-                velocity = (0, 0, 0)
-            self.send(velocity=velocity)
+            execution_deadline = self.execution_deadline
+            if observation_deadline_s is None:
+                self.send(velocity=velocity)
+            else:
+                @contextmanager
+                def send_guard():
+                    with observation_current() if observation_current else nullcontext(True) as fresh:
+                        send_time = time.monotonic()
+                        yield (fresh and send_time < observation_deadline_s
+                               and (execution_deadline is None or send_time < execution_deadline))
+
+                velocity = self.send(velocity=velocity, send_guard=send_guard)
+            sent_at = time.monotonic()
             self.neutral = velocity == (0, 0, 0)
+            self.observation_deadline = None
+            self.observation_current = None
+            self._expire_due(sent_at, "publish")
+            if self.expired:
+                raise RuntimeError("companion velocity intent expired")
+            self.publish_started_s = now
+            self.publish_returned_s = sent_at
             self.execution_deadline = now + self.lease_s
-            self.observation_deadline = (
-                None if self.neutral or observation_remaining_s is None
-                else now + observation_remaining_s
-            )
-            self.condition.notify()
+            self.observation_deadline = None if self.neutral else observation_deadline_s
+            self.observation_current = None if self.neutral else observation_current
+            self.changed.set()
             return velocity
+
+    def clock_updated(self):
+        if self.observation_current is not None:
+            self.changed.set()
 
     def hold(self):
         with self.condition:
@@ -104,47 +139,94 @@ class VelocityWatchdog:
     def _cancel(self):
         self.execution_deadline = None
         self.observation_deadline = None
-        self.condition.notify()
+        self.observation_current = None
+        self.changed.set()
 
-    def _expire_due(self, now):
+    def _expire_due(self, now, checked_by):
         execution_due = self.execution_deadline is not None and now >= self.execution_deadline
         observation_due = (
             self.observation_deadline is not None and now >= self.observation_deadline
         )
+        simulation_invalid = False
+        if not (execution_due or observation_due) and self.observation_current is not None:
+            with self.observation_current() as fresh:
+                simulation_invalid = not fresh
+        if not (execution_due or observation_due or simulation_invalid):
+            return
         if execution_due:
+            reason, deadline = "execution_lease", self.execution_deadline
             self.expired = True
             self.execution_deadline = None
-        if execution_due or observation_due:
-            self.observation_deadline = None
-            if not self.neutral:
-                self.send(velocity=(0, 0, 0))
-                self.neutral = True
-                reason = "execution_lease" if execution_due else "observation_lease"
-                self.expirations.put((reason, now))
+        elif observation_due:
+            reason, deadline = "observation_lease", self.observation_deadline
+        else:
+            reason, deadline = "observation_sim_invalid", None
+        self.observation_deadline = None
+        self.observation_current = None
+        zero_started = zero_returned = None
+        if not self.neutral:
+            zero_started = time.monotonic()
+            self.send(velocity=(0, 0, 0))
+            zero_returned = time.monotonic()
+            self.neutral = True
+        progress = self.control_timing.progress if self.control_timing else (None, None, None)
+        if progress[1] is not None and progress[1] > now:
+            progress = (None, None, None)
+        self.expirations.put(LeaseExpiration(
+            reason, checked_by, self.publish_started_s, self.publish_returned_s,
+            deadline, now, zero_started, zero_returned, *progress,
+        ))
 
     def _run(self):
-        with self.condition:
-            while not self.stop:
+        while True:
+            with self.condition:
+                self.changed.clear()
+                if self.stop:
+                    return
                 now = time.monotonic()
-                self._expire_due(now)
+                self._expire_due(now, "watchdog")
                 deadlines = [
                     deadline for deadline in (self.execution_deadline, self.observation_deadline)
                     if deadline is not None
                 ]
-                self.condition.wait(max(0, min(deadlines) - now) if deadlines else None)
+            self.changed.wait(max(0, min(deadlines) - time.monotonic()) if deadlines else None)
 
     def __exit__(self, *_):
         with self.condition:
             self.stop = True
-            self.condition.notify()
+            self.changed.set()
         self.thread.join()
 
 
-def guidance_fault(vehicle, now):
-    if now - vehicle.received.get("HEARTBEAT", float("-inf")) >= 2.5:
+@contextmanager
+def drain_after_shutdown(watchdog, drain):
+    try:
+        with watchdog:
+            yield
+    finally:
+        drain()
+
+
+def telemetry_deadlines(vehicle):
+    return (
+        vehicle.received.get("HEARTBEAT", float("-inf")) + 2.5,
+        vehicle.received.get("LOCAL_POSITION_NED", float("-inf")) + 0.5,
+    )
+
+
+def telemetry_freshness_fault(vehicle, now):
+    heartbeat_deadline, position_deadline = telemetry_deadlines(vehicle)
+    if now >= heartbeat_deadline:
         return "stale_px4_heartbeat"
-    if now - vehicle.received.get("LOCAL_POSITION_NED", float("-inf")) >= 0.5:
+    if now >= position_deadline:
         return "stale_px4_local_position"
+    return None
+
+
+def guidance_fault(vehicle, now):
+    fault = telemetry_freshness_fault(vehicle, now)
+    if fault:
+        return fault
     if vehicle.mode != "OFFBOARD" or not vehicle.armed:
         return "px4_left_offboard"
     return None
