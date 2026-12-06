@@ -75,6 +75,58 @@ class DepthAssessmentTest(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("cv2"), "assessment OpenCV extra unavailable")
 class RgbAssessmentTest(unittest.TestCase):
+    def test_small_post_on_repeating_surface_requires_depth(self):
+        camera = Intrinsics(520, 520, 320, 220)
+        click = (464, 222)
+        heights = (3.0, 4.2, 5.0)
+        u, v = np.meshgrid(np.arange(640), np.arange(440))
+        rays = ((u - camera.cx) / camera.fx, (v - camera.cy) / camera.fy)
+        center = tuple(
+            (pixel - principal) * heights[0] / 520
+            for pixel, principal in zip(click, (camera.cx, camera.cy))
+        )
+        for axis, rise, expected_rgb in (
+            (1, 0.0, "unknown"), (0, 0.12, "unsuitable"), (1, 0.12, "unknown")
+        ):
+            # Analytic ray-box intersection gives both independently known depth
+            # and physically rendered RGB, including the visible post side faces.
+            extent = [0.02, 0.02]
+            extent[axis] = 0.01
+            post_center = list(center)
+            post_center[axis] += 0.12
+            near, far = [], []
+            for ray, midpoint, half_size in zip(rays, post_center, extent):
+                left, right = midpoint - half_size, midpoint + half_size
+                parallel = ray == 0
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    first, last = left / ray, right / ray
+                near.append(np.where(parallel, -np.inf if left <= 0 <= right else np.inf,
+                                     np.minimum(first, last)))
+                far.append(np.where(parallel, np.inf, np.maximum(first, last)))
+
+            frames = []
+            for height in heights:
+                entry = np.maximum.reduce((*near, np.full_like(u, height - rise, dtype=float)))
+                exit_depth = np.minimum.reduce((*far, np.full_like(u, height, dtype=float)))
+                axial_depth = np.where(entry <= exit_depth, entry, height)
+                if not frames:
+                    reference_depth = axial_depth
+                x, y = (ray * axial_depth for ray in rays)
+                intensity = 120 + 47 * np.sin(2 * np.pi * x / .06) * np.sin(2 * np.pi * y / .06)
+                rgb = intensity[..., None] * np.array([1.05, .97, .86])
+                frames.append(np.clip(rgb, 0, 255).astype(np.uint8))
+            with self.subTest(post_axis=axis, rise=rise):
+                report = assess(frames, heights, camera, click, surface_visible=True)
+                self.assertEqual(report.status, expected_rgb)
+                if expected_rgb == "unknown":
+                    self.assertEqual(report.reasons, ("repeating_reference_texture",))
+                with_depth = assess(
+                    frames, heights, camera, click, depth_m=reference_depth, surface_visible=True
+                )
+                self.assertEqual(with_depth.status, "unsuitable" if rise else "suitable")
+                if rise:
+                    self.assertAlmostEqual(with_depth.metrics["relief_m"], rise, delta=0.001)
+
     def test_calibrated_axial_geometry_with_exposure_change(self):
         camera = Intrinsics(420, 420, 320, 190)
         u, v = np.meshgrid(np.arange(640), np.arange(380))
