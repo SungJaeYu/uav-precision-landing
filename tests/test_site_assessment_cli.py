@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 import numpy as np
 
-from site_assessment.cli import load_recording, main
+from site_assessment import Limits
+from site_assessment.cli import _review_bounds, load_recording, main
 
 
 class AssessmentCliTests(unittest.TestCase):
@@ -56,7 +57,7 @@ class AssessmentCliTests(unittest.TestCase):
         output = io.StringIO()
         with (
             contextlib.redirect_stdout(output),
-            patch("site_assessment.cli.select_pixel") as select,
+            patch("site_assessment.cli.review_selection") as select,
             patch("site_assessment.cli.assess") as evaluate,
         ):
             evaluate.return_value.to_dict.return_value = {"status": "unknown"}
@@ -83,16 +84,54 @@ class AssessmentCliTests(unittest.TestCase):
         self.write_recording()
         with (
             contextlib.redirect_stdout(io.StringIO()),
-            patch("site_assessment.cli.select_pixel", return_value=(2, 3)) as select,
+            patch("site_assessment.cli.review_selection", return_value=((2, 3), False)) as select,
             patch("site_assessment.cli.assess") as evaluate,
         ):
             evaluate.return_value.to_dict.return_value = {"status": "unknown"}
-            self.assertEqual(main(self.args), 0)
-        np.testing.assert_array_equal(select.call_args.args[0], self.frames[0])
+            self.assertEqual(main([*self.args, "--surface-visible"]), 0)
+        np.testing.assert_array_equal(select.call_args.args[0].frames[0], self.frames[0])
         self.assertEqual(evaluate.call_args.args[3], (2, 3))
         self.assertFalse(evaluate.call_args.kwargs["surface_visible"])
         self.assertIsNone(evaluate.call_args.kwargs["horizontal_offsets_m"])
         self.assertIsNone(evaluate.call_args.kwargs["attitude_offsets_rad"])
+
+    def test_viewer_can_explicitly_confirm_selected_point(self):
+        example = Path(__file__).resolve().parents[1] / "tools/benchmark/site/example.npz"
+        for visible, expected in ((True, "suitable"), (False, "unknown")):
+            with self.subTest(visible=visible):
+                output = io.StringIO()
+                with (
+                    contextlib.redirect_stdout(output),
+                    patch(
+                        "site_assessment.cli.review_selection",
+                        return_value=((235, 114), visible),
+                    ),
+                ):
+                    self.assertEqual(
+                        main([str(example), "--footprint-radius-m", "0.5", "--surface-visible"]),
+                        0,
+                    )
+                report = json.loads(output.getvalue())
+                self.assertEqual(report["click_xy"], [235, 114])
+                self.assertEqual(report["status"], expected)
+
+    def test_review_bounds_enclose_projections_across_full_height_band(self):
+        recording = load_recording(self.path)
+        camera = recording.intrinsics
+        radius = 0.5
+        bounds = _review_bounds(recording, Limits(footprint_radius_m=radius), (13, 8))
+        self.assertIsNotNone(bounds)
+        left, top, right, bottom = bounds
+        click_ray_x = (13 - camera.cx) / camera.fx
+        click_ray_y = (8 - camera.cy) / camera.fy
+        for click_depth in (3.5, 4, 4.5):
+            for point_depth in (3.5, 4, 4.5):
+                for offset_x in (-radius, radius):
+                    for offset_y in (-radius, radius):
+                        px = camera.cx + camera.fx * (click_ray_x * click_depth + offset_x) / point_depth
+                        py = camera.cy + camera.fy * (click_ray_y * click_depth + offset_y) / point_depth
+                        self.assertTrue(left <= px < right, (px, bounds))
+                        self.assertTrue(top <= py < bottom, (py, bounds))
 
     def test_capture_metadata_changes_real_assessment_output(self):
         self.frames = np.zeros((1, 160, 200, 3), dtype=np.uint8)
@@ -157,7 +196,7 @@ class AssessmentCliTests(unittest.TestCase):
     def test_cancel_stops_before_assessment(self):
         with (
             contextlib.redirect_stderr(io.StringIO()),
-            patch("site_assessment.cli.select_pixel", return_value=None),
+            patch("site_assessment.cli.review_selection", return_value=None),
             patch("site_assessment.cli.assess") as evaluate,
         ):
             self.assertEqual(main(self.args), 1)
