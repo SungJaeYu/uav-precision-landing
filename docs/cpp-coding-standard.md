@@ -35,14 +35,21 @@
 
 ## 확인
 
-저장소 루트에서 clang-format 18.1.8로 추적 중인 C++ 파일을 확인합니다. 설치한 실행 파일이 같은 버전이면 `uvx --from clang-format==18.1.8 clang-format` 부분을 해당 실행 파일로 대체할 수 있습니다. 파일을 정리할 때는 `--dry-run --Werror`를 `-i`로 바꿉니다.
+커밋 전에 린트와 [호스트 테스트](../tests/README.md)를 통과시킨 뒤 작성자와 별도의 사람 또는 코드 리뷰 에이전트에게 변경을 리뷰받습니다. 리뷰에서는 const 정확성, 소유권, 불변식, 입력 오류 처리와 기존 API·CLI 호환성을 확인합니다. 문제가 나오면 수정하고 최종 변경에 대해 린트, 테스트, 독립 리뷰를 다시 확인합니다.
+
+저장소 루트에서 다음 명령을 실행합니다. `git ls-files`는 Git 인덱스를 기준으로 파일을 찾으므로 새 C++ 파일은 스테이징한 뒤 검사합니다. C++ 서식을 수정할 때는 clang-format의 `--dry-run --Werror`를 `-i`로 바꿉니다.
 
 ```sh
 git ls-files -z '*.cpp' '*.hpp' |
     xargs -0 uvx --from clang-format==18.1.8 clang-format --dry-run --Werror
-cmake -S . -B build/host
-cmake --build build/host
-ctest --test-dir build/host --output-on-failure
+uvx --from ruff==0.17.6 ruff check --select E9,F63,F7,F82 .
+bash -n tools/sitl/trial.sh
 ```
 
-자동 서식은 이름, const 정확성, 소유권, 불변식, API 호환성을 판정하지 않습니다. 변경 리뷰에서 이 항목을 확인합니다.
+GitHub Actions는 푸시와 PR에서 이 검사와 호스트 테스트를 실행합니다. 별도 C++ 정적 분석 작업은 빌드 데이터베이스를 읽어 라이브러리, 테스트와 비행 판단 CLI의 진단을 실패로 처리합니다. 저장소 루트에서도 같은 분석을 실행할 수 있습니다. macOS에서는 아래 CMake 설정 명령에 `-DCMAKE_OSX_SYSROOT="$(xcrun --show-sdk-path)"`를 추가합니다.
+
+```sh
+cmake -S . -B build/host -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+git ls-files -z '*.cpp' |
+    xargs -0 uvx --from clang-tidy==21.1.6 clang-tidy -p build/host
+```

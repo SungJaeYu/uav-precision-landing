@@ -10,6 +10,9 @@ target_compile_features(landing PUBLIC cxx_std_20)
 add_executable(landing_demo main.cpp)
 target_link_libraries(landing_demo PRIVATE landing)
 
+add_executable(landing_decision tools/flight/decision.cpp)
+target_link_libraries(landing_decision PRIVATE landing)
+
 if(BUILD_TESTING)
     add_executable(landing_test tests/landing_test.cpp)
     target_link_libraries(landing_test PRIVATE landing)

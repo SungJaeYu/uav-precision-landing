@@ -3,7 +3,7 @@
 From the repository root, configure a C++20 toolchain and run the tests with CMake 3.20 or newer.
 
 ```sh
-cmake -S . -B build/host -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake -S . -B build/host -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
 cmake --build build/host
 ctest --test-dir build/host --output-on-failure
 ./build/host/landing_demo
@@ -17,6 +17,7 @@ To check the flight harness and the landing evaluator separately on the host, ru
 
 ```sh
 python -B -m unittest discover -s tools/flight -p 'test_*.py'
+python -B -m unittest discover -s tools/sitl -p 'test_*.py'
 python -B -m unittest discover -s tests -p 'test_*.py'
 ```
 
@@ -25,6 +26,8 @@ To test the image-to-observation path, use a Python environment with NumPy and O
 ```sh
 python -B -m unittest discover -s vision -v
 ```
+
+The [perception benchmark tests](../tools/benchmark/README.md) also run in CI. They require PyTorch and ONNX in the same environment as NumPy and OpenCV. See the [C++ coding standard](../docs/cpp-coding-standard.md#확인) for linting, static analysis and the independent pre-commit review.
 
 For a camera-guided flight and an independent touchdown score from PX4 and Gazebo, follow the [SITL trial instructions](../tools/sitl/README.md). For paired synthetic-image comparisons and model export, see the [perception benchmark](../tools/benchmark/README.md).
 
