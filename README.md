@@ -14,3 +14,7 @@ PX4 SITL과 Gazebo에서 하방 카메라로 표식이 있는 지정 패드를 �
 - 마커 기반 착륙을 시뮬레이션하고 접지 결과를 평가합니다. [PX4·Gazebo 실행](tools/sitl/README.md)
 - 합성 영상에서 마커 검출과 처리 지연을 비교합니다. [인식 벤치마크](tools/benchmark/README.md)
 - 각 실행의 시험 조건과 판정을 확인합니다. [기존 SITL 실행 시도 239건](docs/validation/2026-12-06-case-results.md)
+
+## 기록된 센서 입력 검사
+
+RGB 영상 한 장과 같은 시점에 기록한 자세·고도의 형식과 시간차를 검사합니다. 깊이 영상이 있으면 RGB와 크기가 일치하는지, 유효한 깊이값이 충분한지도 확인합니다. [설치·입력 규약·실행 예제](docs/recorded-sensor-quality.md)
