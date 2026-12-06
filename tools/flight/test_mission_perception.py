@@ -59,8 +59,9 @@ class MissionPerceptionTest(unittest.TestCase):
                 if model:
                     args.extend(["--model", str(model), "--execution-lease-s", "5.0",
                                  "--decision-timeout-s", "1.0", "--camera-recording", "dense",
-                                 "--camera-weather", "fog"])
-                camera_weather = "fog" if model else "clear"
+                                 "--camera-weather", "snow", "--camera-vibration", "micro"])
+                camera_weather = "snow" if model else "clear"
+                camera_vibration = "micro" if model else "off"
                 execution_lease_s, decision_timeout_s = (5.0, 1.0) if model else (0.2, 0.1)
                 latest = {"valid": True}
                 requests = Mock()
@@ -119,10 +120,17 @@ class MissionPerceptionTest(unittest.TestCase):
                 bridge.assert_called_once_with(Path("decision").resolve(), timeout=decision_timeout_s)
                 run_mission.assert_called_once()
                 config = json.loads((mission.ROOT / "sim/pad/camera.json").read_text())
-                gazebo.assert_called_once_with(camera_weather=camera_weather, camera_config=config)
+                gazebo.assert_called_once_with(camera_weather=camera_weather, camera_config=config,
+                                               camera_vibration=camera_vibration)
                 weather = json.loads((Path(output) / "camera-weather.json").read_text())
-                self.assertEqual(weather, {"profile": camera_weather,
-                                           "version": mission.CAMERA_WEATHER_VERSION})
+                self.assertEqual(weather["profile"], camera_weather)
+                self.assertEqual(weather["version"], mission.CAMERA_WEATHER_VERSION)
+                if model:
+                    self.assertEqual(weather["effect_order"], ["weather", "vibration"])
+                    self.assertEqual(weather["vibration"]["profile"], "micro")
+                    self.assertEqual(weather["missing_pose"], "omit airborne snow")
+                else:
+                    self.assertEqual(set(weather), {"profile", "version"})
                 capture = json.loads((Path(output) / "capture.json").read_text())
                 self.assertTrue(capture["complete"])
                 self.assertEqual(capture["camera_recording"], "dense" if model else "sampled")
@@ -246,7 +254,7 @@ class MissionRainTest(unittest.TestCase):
             ):
                 gazebo = mission.Gazebo(camera_weather="rain")
 
-                def render(rgb, profile, timestamp, *, rain_view=None):
+                def render(rgb, profile, timestamp, *, rain_view=None, wet_lens=True):
                     self.assertFalse(gazebo.lock.locked())
                     return SimpleNamespace(tobytes=lambda: b"weather pixels")
 

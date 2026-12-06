@@ -204,9 +204,12 @@ name. All defaults keep the original clear camera, dry materials and calm air.
 | Input | Setting | Effect |
 | --- | --- | --- |
 | Camera | `--camera-weather rain` | Falling particles projected through the mounted camera, plus five fixed droplets on a simulated wet lens |
+| Camera | `--camera-weather snow` | Falling, drifting flakes projected into the downward camera at capture time |
+| Camera | `--camera-vibration micro` | Small periodic image displacement and roll averaged over a simulated exposure |
 | Camera | `--camera-weather fog` | A light veil reduces contrast, with spatially varying transmission |
 | Camera | `--camera-weather lowlight` | Reduced exposure and capture-time-dependent sensor noise |
 | Surfaces | `SITL_SURFACE_MOISTURE=wet` | Darker diffuse materials and lower roughness on the ground, platform and printed marker |
+| Pad top | `SITL_PAD_COVER=none\|wet\|snow-light\|snow\|snow-full\|leaves` | Dry baseline, patchy wet surface, light or extensive snow drifts, fully obscured marker, or fallen leaves |
 | Wind | `SITL_WIND_EAST_M_S`, `SITL_WIND_NORTH_M_S`, `SITL_WIND_UP_M_S` | Constant wind velocity components in the Gazebo world frame |
 
 For a rainy camera on wet grass, add `-e SITL_GROUND_SURFACE=grass`,
@@ -222,7 +225,25 @@ within 50 ms of capture, the rain image shows only those lens droplets.
 The projection holds the camera pose fixed during each 12 ms exposure.
 Version 1 trials used diagonal streaks moving down the image.
 
-Fog and low light are image-space approximations. Saved non-clear images use
+For falling snow over a partly covered pad, pass `-e SITL_PAD_COVER=snow`
+before the Docker image and `--camera-weather snow --camera-vibration micro`
+after the trial name. Flakes follow a seeded world-space pattern with downward fall speeds,
+horizontal wind and lateral flutter. When a capture has no timely camera pose,
+the renderer omits its airborne flakes and counts the frame in
+`camera-weather.json`. Pad cover stays fixed to the 1.1 m platform in Gazebo,
+including when airborne precipitation is off. Full snow hides the marker
+throughout the trial. The collision surface and contact sensor retain their
+original geometry. Deposition over time, wet friction and loose debris
+dynamics are outside this model.
+
+The fixed camera follows the vehicle's pitch and roll. The optional
+`micro` profile adds a continuous sensor disturbance, including while parked.
+At 640 px width the horizontal and vertical amplitudes are 1.8 and 1.2 px,
+with 0.12° of roll. Three samples across 8 ms approximate exposure blur.
+These are illustrative stress settings. The physical camera's mount response,
+rotor speed and shutter readout require measurements for calibration.
+
+Fog and low light are image-space approximations. Saved non-clear or vibration-affected images use
 lossless PNG and carry the same pixels passed to the perception worker.
 `camera-weather.json` records the profile, version and rain rendering settings.
 The wet setting changes optical materials only. Field rainfall rate,

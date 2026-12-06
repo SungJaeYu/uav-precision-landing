@@ -16,6 +16,10 @@ PAD_X = 0.48
 PAD_Y = 0.32
 GROUND_SURFACES = ("plain", "concrete", "grass", "field")
 LIGHTING = ("clear", "overcast")
+PAD_COVER_ROUGHNESS = {
+    "wet": 0.20, "snow": 0.93, "snow-light": 0.93, "snow-full": 0.93, "leaves": 0.85,
+}
+PAD_COVERS = ("none", *PAD_COVER_ROUGHNESS)
 PHYSICS_STEP_S = 0.004
 WIND_FORCE_SCALE_S_INV = 0.2
 PAD_CONTACT_TOPIC = (
@@ -38,8 +42,36 @@ def wet_material(material):
     metal.find("roughness").text = "0.18"
 
 
+def pad_cover_visual(pad_cover):
+    roughness = PAD_COVER_ROUGHNESS[pad_cover]
+    # A top-face visual sits 2 mm above the marker mesh. It shares the
+    # platform's static frame and adds no collision or contact geometry.
+    return ET.fromstring(f"""
+    <visual name="pad_cover">
+      <pose>0 0 0.014 0 0 0</pose>
+      <cast_shadows>false</cast_shadows>
+      <geometry>
+        <mesh><uri>model://landing_pad/meshes/platform_top.obj</uri></mesh>
+      </geometry>
+      <material>
+        <ambient>1 1 1 1</ambient>
+        <diffuse>1 1 1 1</diffuse>
+        <pbr>
+          <metal>
+            <albedo_map>model://landing_pad/materials/cover_{pad_cover}.png</albedo_map>
+            <roughness>{roughness:g}</roughness>
+            <metalness>0</metalness>
+          </metal>
+        </pbr>
+      </material>
+    </visual>
+    """)
+
+
 def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear",
-                wind_enu_m_s=(0, 0, 0), surface_moisture="dry"):
+                wind_enu_m_s=(0, 0, 0), surface_moisture="dry", pad_cover="none"):
+    if pad_cover not in PAD_COVERS:
+        raise ValueError(f"Unknown pad cover: {pad_cover}")
     if surface_moisture not in ("dry", "wet"):
         raise ValueError(f"Unknown surface moisture: {surface_moisture}")
     if ground_surface not in GROUND_SURFACES:
@@ -151,6 +183,8 @@ def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear",
         wet_material(world.find("model[@name='ground']/link/visual/material"))
         for material in surface.findall("link/visual/material"):
             wet_material(material)
+    if pad_cover != "none":
+        surface.find("link").append(pad_cover_visual(pad_cover))
     world.append(surface)
 
     fixture = world.find("model[@name='downward_camera']")
@@ -214,6 +248,7 @@ if __name__ == "__main__":
     parser.add_argument("--ground-surface", choices=GROUND_SURFACES, default="plain")
     parser.add_argument("--lighting", choices=LIGHTING, default="clear")
     parser.add_argument("--surface-moisture", choices=("dry", "wet"), default="dry")
+    parser.add_argument("--pad-cover", choices=PAD_COVERS, default="none")
     parser.add_argument("--wind-enu-m-s", type=float, nargs=3, default=(0, 0, 0),
                         metavar=("EAST", "NORTH", "UP"))
     args = parser.parse_args()
@@ -223,4 +258,4 @@ if __name__ == "__main__":
         parser.error("--wind-enu-m-s must contain finite components")
     write_world(args.output, args.spawn_xy, ground_surface=args.ground_surface,
                 lighting=args.lighting, wind_enu_m_s=args.wind_enu_m_s,
-                surface_moisture=args.surface_moisture)
+                surface_moisture=args.surface_moisture, pad_cover=args.pad_cover)

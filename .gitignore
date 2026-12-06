@@ -25,6 +25,7 @@ rules.ninja
 *.o
 *.obj
 !/sim/pad/landing_pad/meshes/surface.obj
+!/sim/pad/landing_pad/meshes/platform_top.obj
 !/sim/pad/concrete_ground/meshes/surface.obj
 !/sim/pad/field_ground/meshes/surface.obj
 *.a

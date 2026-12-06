@@ -158,6 +158,24 @@ class ObservationTests(unittest.TestCase):
                                    [[60, 60], [659, 60], [659, 659], [60, 659]],
                                    atol=1)
 
+    def test_light_snow_covers_black_marker_pixels_and_preserves_detection(self):
+        materials = ROOT / "sim/pad/landing_pad/materials"
+        marker = cv2.imread(str(materials / "aruco.png"), cv2.IMREAD_GRAYSCALE)
+        cover = cv2.imread(str(materials / "cover_snow-light.png"), cv2.IMREAD_GRAYSCALE)
+        side = 480
+        inset = (cover.shape[0] - side) // 2
+        original = cv2.resize(marker, (side, side), interpolation=cv2.INTER_NEAREST)
+        covered = cover[inset:inset + side, inset:inset + side]
+        self.assertGreater(np.count_nonzero((original == 0) & (covered > 200)), 1000)
+
+        detector = cv2.aruco.ArucoDetector(DICTIONARY)
+        for side in (1100, 550, 220, 110, 55):
+            with self.subTest(pad_width_px=side):
+                overhead = cv2.resize(cover, (side, side), interpolation=cv2.INTER_AREA)
+                _, ids, _ = detector.detectMarkers(overhead)
+                self.assertIsNotNone(ids)
+                self.assertEqual(ids.ravel().tolist(), [self.config["marker_id"]])
+
 
 if __name__ == "__main__":
     unittest.main()

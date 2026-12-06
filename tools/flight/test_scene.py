@@ -1,15 +1,17 @@
 from pathlib import Path
 import subprocess
+from struct import unpack
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 import xml.etree.ElementTree as ET
 
-from scene import ROOT, write_world
+from scene import PAD_COVERS, ROOT, write_world
 
 
 GROUND_LINK = "world/model[@name='ground']/link"
 GROUND_VISUAL = f"{GROUND_LINK}/visual[@name='ground']"
+PAD_LINK = "world/model[@name='evaluation_pad']/link"
 
 
 class FlightSceneTest(unittest.TestCase):
@@ -152,6 +154,47 @@ class FlightSceneTest(unittest.TestCase):
             write_world(None, ground_surface="wood")
         with self.assertRaisesRegex(ValueError, "Unknown lighting"):
             write_world(None, lighting="night")
+        with self.assertRaisesRegex(ValueError, "Unknown pad cover"):
+            write_world(None, pad_cover="mud")
+
+    def test_pad_covers_change_only_the_fixed_platform_visual(self):
+        with TemporaryDirectory() as directory:
+            baseline = Path(directory) / "baseline.sdf"
+            covered = Path(directory) / "covered.sdf"
+            write_world(baseline, (0.4, -0.8), ground_surface="field", lighting="overcast")
+            for cover in PAD_COVERS:
+                with self.subTest(cover=cover):
+                    subprocess.run(
+                        [sys.executable, str(ROOT / "tools/flight/scene.py"), str(covered),
+                         "--spawn-xy", "0.4", "-0.8", "--ground-surface", "field",
+                         "--lighting", "overcast", "--pad-cover", cover],
+                        cwd=directory, check=True,
+                    )
+                    if cover == "none":
+                        self.assertEqual(baseline.read_bytes(), covered.read_bytes())
+                        continue
+
+                    actual = ET.parse(covered).getroot()
+                    pad = actual.find(PAD_LINK)
+                    visual = pad.find("visual[@name='pad_cover']")
+                    self.assertEqual(visual.findtext("pose"), "0 0 0.014 0 0 0")
+                    mesh_uri = visual.findtext("geometry/mesh/uri")
+                    mesh = ROOT / "sim/pad" / mesh_uri.removeprefix("model://")
+                    vertices = [line.split()[1:] for line in mesh.read_text().splitlines()
+                                if line.startswith("v ")]
+                    self.assertEqual([tuple(map(float, vertex)) for vertex in vertices],
+                                     [(-0.55, -0.55, 0), (0.55, -0.55, 0),
+                                      (0.55, 0.55, 0), (-0.55, 0.55, 0)])
+                    texture_uri = visual.findtext("material/pbr/metal/albedo_map")
+                    self.assertEqual(texture_uri, f"model://landing_pad/materials/cover_{cover}.png")
+                    texture = ROOT / "sim/pad" / texture_uri.removeprefix("model://")
+                    with texture.open("rb") as stream:
+                        header = stream.read(26)
+                    self.assertEqual(header[:8], b"\x89PNG\r\n\x1a\n")
+                    self.assertEqual(unpack(">IIBB", header[16:]), (1100, 1100, 8, 2))
+                    pad.remove(visual)
+                    ET.indent(actual)
+                    self.assertEqual(ET.tostring(ET.parse(baseline).getroot()), ET.tostring(actual))
 
     def test_explicit_zero_wind_preserves_default_world(self):
         with TemporaryDirectory() as directory:
