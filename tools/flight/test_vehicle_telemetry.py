@@ -5,7 +5,7 @@ import sys
 from threading import Lock
 from types import ModuleType, SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from test_mission_perception import load_mission
 from watchdog import VelocityWatchdog
@@ -41,7 +41,7 @@ class VehicleTelemetryTest(unittest.TestCase):
 
     def test_endless_receive_yields_without_applying_incomplete_batch(self):
         def recv(**_):
-            if self.vehicle.link.recv_match.call_count > 64:
+            if self.vehicle.link.recv_match.call_count > 128:
                 self.fail("one poll consumed more than its receive budget")
             return attitude(1)
 
@@ -53,6 +53,12 @@ class VehicleTelemetryTest(unittest.TestCase):
         self.vehicle.position = object()
         with patch("time.thread_time", return_value=0):
             self.assertFalse(self.vehicle.poll(self.tick + 0.05, self.on_event))
+            self.assertEqual(self.vehicle.link.recv_match.call_count, 64)
+            self.assertFalse(self.vehicle.poll(self.tick + 0.10, self.on_event))
+        self.assertEqual(self.vehicle.link.recv_match.call_count, 128)
+        self.on_event.assert_called_once_with(
+            "px4", "rx_resync", "batch_discarded:message_limit:socket",
+        )
         self.assertEqual(self.vehicle.mode, "OFFBOARD")
         self.assertTrue(self.vehicle.armed)
         self.assertEqual(self.vehicle.received, {
@@ -65,6 +71,7 @@ class VehicleTelemetryTest(unittest.TestCase):
         self.vehicle.poll(self.tick + 0.05, self.on_event)
         self.vehicle.poll(self.tick + 0.90, self.on_event)
         self.assertAlmostEqual(self.vehicle.received["ATTITUDE"], self.tick + 0.05)
+        self.on_event.assert_not_called()
 
     def test_cpu_budget_limits_receive(self):
         self.vehicle.link.recv_match.return_value = attitude(1)
@@ -73,6 +80,17 @@ class VehicleTelemetryTest(unittest.TestCase):
             self.assertFalse(self.vehicle.poll(self.tick + 0.05, self.on_event))
         self.assertEqual(self.vehicle.link.recv_match.call_count, 2)
         self.assertIsNone(self.vehicle.attitude)
+        self.on_event.assert_called_once_with(
+            "px4", "rx_resync", "batch_discarded:cpu_limit:socket",
+        )
+
+    def test_pending_parser_buffer_discards_the_batch(self):
+        self.vehicle.link.recv_match.return_value = None
+        self.vehicle.link.mav.buf_len.return_value = 1
+        self.assertFalse(self.vehicle.poll(self.tick + 0.05, self.on_event))
+        self.on_event.assert_called_once_with(
+            "px4", "rx_resync", "batch_discarded:parser_pending:parser",
+        )
 
     def test_slow_last_message_without_backlog_does_not_abort(self):
         self.vehicle.link.recv_match.return_value = attitude(1)
@@ -80,6 +98,7 @@ class VehicleTelemetryTest(unittest.TestCase):
             self.vehicle.poll(self.tick + 0.05, self.on_event)
         self.assertEqual(self.vehicle.link.recv_match.call_count, 1)
         self.assertEqual(self.vehicle.attitude, (1, 0, 0))
+        self.on_event.assert_not_called()
 
     def test_undefined_landed_state_revokes_cached_airborne_status(self):
         extended = SimpleNamespace(**vars(attitude(0)))
@@ -119,16 +138,57 @@ class VehicleTelemetryTest(unittest.TestCase):
         self.vehicle.link.recv_match.side_effect = [
             heartbeat, position, None,  # remainder of the ambiguous startup burst
             position, None,  # newer position alone cannot authorize takeoff
+            None,  # no progress toward recovery
             heartbeat, attitude(3), None,
         ]
-        for shift in (0.10, 0.15):
+        for shift in (0.10, 0.15, 0.20):
             self.assertFalse(self.vehicle.poll(
                 self.tick + shift, self.on_event,
             ))
         self.assertEqual(self.vehicle.received["HEARTBEAT"], self.tick)
-        self.assertTrue(self.vehicle.poll(self.tick + 0.20, self.on_event))
+        self.assertTrue(self.vehicle.poll(self.tick + 0.25, self.on_event))
         self.assertIs(self.vehicle.position, position)
-        self.assertAlmostEqual(self.vehicle.received["HEARTBEAT"], self.tick + 0.15)
+        self.assertAlmostEqual(self.vehicle.received["HEARTBEAT"], self.tick + 0.20)
+        self.assertEqual(
+            [event for event in self.on_event.call_args_list if event.args[1] == "rx_resync"],
+            [
+                call("px4", "rx_resync", "batch_discarded:cpu_limit:socket"),
+                call("px4", "rx_resync",
+                     "drained_batch_discarded:missing=ATTITUDE,HEARTBEAT,LOCAL_POSITION_NED"),
+                call("px4", "rx_resync", "missing=ATTITUDE,HEARTBEAT"),
+                call("px4", "rx_resync", "restored"),
+            ],
+        )
+
+    def test_new_backlog_restarts_partial_telemetry_recovery(self):
+        self.vehicle.link.recv_match.return_value = attitude(1)
+        self.vehicle.link.select.return_value = True
+        with patch("time.thread_time", side_effect=[0, 0.03]):
+            self.assertFalse(self.vehicle.poll(self.tick + 0.05, self.on_event))
+
+        self.vehicle.link.select.return_value = False
+        self.vehicle.link.recv_match.side_effect = [None, attitude(2), None]
+        self.assertFalse(self.vehicle.poll(self.tick + 0.10, self.on_event))
+        self.assertFalse(self.vehicle.poll(self.tick + 0.15, self.on_event))
+        self.assertEqual(self.vehicle.resync_required, {"HEARTBEAT", "LOCAL_POSITION_NED"})
+
+        self.vehicle.link.recv_match.side_effect = None
+        self.vehicle.link.select.return_value = True
+        with patch("time.thread_time", side_effect=[0, 0.03]):
+            self.assertFalse(self.vehicle.poll(self.tick + 0.20, self.on_event))
+        self.assertIsNone(self.vehicle.attitude)
+        self.assertEqual(self.vehicle.resync_required, {"ATTITUDE", "HEARTBEAT", "LOCAL_POSITION_NED"})
+
+        self.vehicle.link.select.return_value = False
+        self.vehicle.link.recv_match.return_value = None
+        self.assertFalse(self.vehicle.poll(self.tick + 0.25, self.on_event))
+        discard = call("px4", "rx_resync", "batch_discarded:cpu_limit:socket")
+        drained = call("px4", "rx_resync",
+                       "drained_batch_discarded:missing=ATTITUDE,HEARTBEAT,LOCAL_POSITION_NED")
+        self.assertEqual(self.on_event.call_args_list, [
+            discard, drained, call("px4", "rx_resync", "missing=HEARTBEAT,LOCAL_POSITION_NED"),
+            discard, drained,
+        ])
 
     def test_mission_holds_on_backlog_and_requires_fresh_alignment_to_resume(self):
         for persistent in (False, True):

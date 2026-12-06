@@ -87,6 +87,16 @@ px4_mode_loss` to exercise aborted guidance. Inspect `events.csv` for the
 injection and the watchdog response, and `mission.log` for the terminal
 reason. An intentional abort exits nonzero.
 
+In `events.csv`, the PX4 `rx_resync` event records the first discarded
+receive batch and the reason (`cpu_limit`, `message_limit`, or
+`parser_pending`), followed by where unread data was observed (`socket` or
+`parser`). The first completely drained batch is also discarded. Its event
+lists the messages still needed from later batches. This list shrinks as
+messages are accepted and ends with `restored` once heartbeat, local
+position, and attitude have all been accepted. A new incomplete batch
+restarts recovery and requires all three messages again. Flight commands
+still require the mission's separate freshness and authority checks.
+
 ### Functional tests on a shared VM
 
 With Python 3.10 or newer available to CMake, build and run the lockstep test

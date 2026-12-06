@@ -1,5 +1,6 @@
 """Verify the fixed approach phase through the SITL mission loop."""
 
+from collections import deque
 from contextlib import nullcontext
 from queue import Queue
 from threading import Lock
@@ -7,12 +8,26 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, call, patch
 
-from test_lockstep import MAVLINK, VELOCITY_MASK
+from test_lockstep import MAVLINK, POSITION_MASK, VELOCITY_MASK
 from test_mission_perception import load_mission
 from test_vehicle_telemetry import load_vehicle
 
 
-POSITION_MASK = (VELOCITY_MASK & ~7) | 56
+def px4_message(kind, **fields):
+    return SimpleNamespace(get_type=lambda: kind, get_srcSystem=lambda: 1,
+                           get_srcComponent=lambda: 1, **fields)
+
+
+def approach_telemetry(tick, xyz):
+    return {
+        "position": px4_message("LOCAL_POSITION_NED", x=xyz[0], y=xyz[1], z=xyz[2],
+                                vx=0, vy=0, vz=0, time_boot_ms=tick * 50),
+        "attitude": px4_message("ATTITUDE", roll=0, pitch=0, yaw=0),
+        "heartbeat": px4_message("HEARTBEAT", custom_mode=6 << 16,
+                                 base_mode=MAVLINK.MAV_MODE_FLAG_SAFETY_ARMED if tick else 0),
+        "airborne": px4_message("EXTENDED_SYS_STATE", landed_state=(
+            MAVLINK.MAV_LANDED_STATE_IN_AIR if tick else MAVLINK.MAV_LANDED_STATE_ON_GROUND)),
+    }
 
 
 class GuidanceStarted(Exception):
@@ -125,9 +140,76 @@ class MissionApproachTest(unittest.TestCase):
         reasons = [entry.args[0][3] for entry in evidence.decisions.writerow.call_args_list]
         self.assertEqual(reasons, ["awaiting_post_approach_image"] * 2)
 
+    def test_receive_batch_resync_gates_approach_packets_and_guidance(self):
+        target = (4, 0, -2.8)
+        in_transit = (1, 0, -2.8)
+        rows = [(0, 0, 0)] + [(0, 0, -2.8)] * 11 + [in_transit] * 11 + [target]
+        cases = (
+            ("control", None, range(12, 23), range(0)),
+            ("cpu_budget_empty", None, range(12, 23), range(0)),
+            ("heartbeat_last", None, (12, 21, 22), range(13, 21)),
+            ("attitude_last", None, (12, 21, 22), range(13, 21)),
+            ("missing_airborne", "px4_airborne_state_lost", (12,), range(13, 22)),
+            ("on_ground", "px4_airborne_state_lost", (12,), range(13, 22)),
+            ("revoked", "px4_left_offboard", (12,), range(13, 16)),
+            ("stale_position", "stale_px4_local_position", (12,), range(13, 22)),
+        )
+        for case, fault, position_ticks, hold_ticks in cases:
+            with self.subTest(case=case):
+                def batch(tick, messages):
+                    revoked = px4_message("HEARTBEAT", custom_mode=(6 << 24) | (4 << 16),
+                                          base_mode=MAVLINK.MAV_MODE_FLAG_SAFETY_ARMED)
+                    if case == "cpu_budget_empty" and tick == 13:
+                        return [messages["position"]]
+                    if case in ("control", "cpu_budget_empty") or tick < 13 or tick >= 22:
+                        return messages.values()
+                    if tick == 13:
+                        # Leave one packet queued behind the real receive budget.
+                        return [messages["attitude"]] * 64 + [revoked]
+                    if tick == 14:
+                        # Script the queued revocation and a plausible airborne
+                        # report into the drain that must be discarded.
+                        return [messages[kind] for kind in ("position", "attitude", "airborne")]
+                    if case == "stale_position":
+                        return [messages["attitude"]]
+                    if case == "revoked" and tick == 16:
+                        return [revoked]
+                    if tick < 21:
+                        if tick == 20:
+                            # Apparent arrival while one required kind is still missing.
+                            messages["position"].x = target[0]
+                        first = "heartbeat" if case == "attitude_last" else "attitude"
+                        kinds = ("position",) if tick == 15 else ("position", first)
+                        return [messages[kind] for kind in kinds]
+                    if case == "on_ground":
+                        messages["airborne"].landed_state = MAVLINK.MAV_LANDED_STATE_ON_GROUND
+                    missing = "attitude" if case == "attitude_last" else "heartbeat"
+                    kinds = ["position", missing]
+                    if case != "missing_airborne":
+                        kinds.append("airborne")
+                    return [messages[kind] for kind in kinds]
+
+                evidence, vehicle, commands = self.run_mission(
+                    rows, stop=RuntimeError if fault else GuidanceStarted, fault=fault,
+                    approach_offset_ne_m=(4, 0), receive_batch=batch,
+                    cpu_overrun_tick=13 if case == "cpu_budget_empty" else None,
+                )
+                phases = [(0, "takeoff"), (11, "approach")]
+                if fault is None:
+                    phases.append((23, "guidance"))
+                self.assertEqual(evidence.phase_changes, phases)
+                self.assertEqual(commands[12:], sorted(
+                    [(tick, call(position=target)) for tick in position_ticks]
+                    + [(tick, call(velocity=(0, 0, 0))) for tick in hold_ticks]
+                ))
+                self.assertEqual(
+                    [sent.args[2] for sent in vehicle.link.mav.command_long_send.call_args_list],
+                    [MAVLINK.MAV_CMD_SET_MESSAGE_INTERVAL] * 3,
+                )
+
     def run_mission(self, rows, *, stop=GuidanceStarted, fault=None, override=None,
                     lock_delay=0, entry_frame_check=False, wall_interval_s=0.05, receive_age_s=0,
-                    tick_overrides=None, **options):
+                    tick_overrides=None, receive_batch=None, cpu_overrun_tick=None, **options):
         index = 0
         delayed_s = 0
         commands = []
@@ -140,8 +222,15 @@ class MissionApproachTest(unittest.TestCase):
         gazebo = Mock(lock=Lock(), reset=False)
         vehicle_type = load_vehicle()
         vehicle = vehicle_type()
-        vehicle.attitude = (0, 0, 0)
-        vehicle.arm, vehicle.offboard, vehicle.land, vehicle.request_streams = (Mock() for _ in range(4))
+        incoming = deque()
+        if receive_batch is None:
+            vehicle.attitude = (0, 0, 0)
+            vehicle.arm, vehicle.offboard, vehicle.land, vehicle.request_streams = (Mock() for _ in range(4))
+        else:
+            vehicle.last_drained = clock.monotonic()
+            vehicle.link.recv_match.side_effect = lambda **_: incoming.popleft() if incoming else None
+            vehicle.link.select.side_effect = lambda _: bool(incoming)
+            vehicle.link.mav.buf_len.return_value = 0
         bridge = Mock()
         if entry_frame_check:
             bridge.decide.return_value = ("Hold", "0", "missing_frame")
@@ -155,7 +244,13 @@ class MissionApproachTest(unittest.TestCase):
             gazebo.clock_ns = stamp
             capture = 675_000_000 if entry_frame_check and index == 13 else stamp
             frame = SimpleNamespace(captured_ns=capture, run_id=1, epoch=0, frame_id=index + 1)
+            if receive_batch is not None:
+                incoming.extend(receive_batch(index, approach_telemetry(index, rows[index])))
             return stamp, (frame, 0, None), [], [], False, False
+
+        def thread_time():
+            overrun_s = 0.03 if index == cpu_overrun_tick and not incoming else 0.0
+            return index * 0.05 + overrun_s
 
         def poll(now, _event):
             if entry_frame_check and index == 12:
@@ -191,7 +286,9 @@ class MissionApproachTest(unittest.TestCase):
             if index == len(rows) - 1:
                 delayed_s += lock_delay
 
-        def transmit(_stamp, _system, _component, _frame, mask, *fields):
+        def transmit(_stamp, system, component, frame, mask, *fields):
+            self.assertEqual((system, component, frame), (1, 1, MAVLINK.MAV_FRAME_LOCAL_NED))
+            self.assertIn(mask, (POSITION_MASK, VELOCITY_MASK))
             command = call(position=tuple(fields[:3])) if mask == POSITION_MASK else call(
                 velocity=tuple(fields[3:6]))
             commands.append((index, command))
@@ -205,7 +302,9 @@ class MissionApproachTest(unittest.TestCase):
 
         clock.sleep.side_effect = sleep
         gazebo.snapshot.side_effect = snapshot
-        vehicle.poll = poll
+        if receive_batch is None:
+            vehicle.poll = poll
+        clock.thread_time.side_effect = thread_time
         vehicle.send_lock = MagicMock()
         vehicle.send_lock.__enter__.side_effect = add_lock_delay
         vehicle.link.mav.set_position_target_local_ned_send.side_effect = transmit

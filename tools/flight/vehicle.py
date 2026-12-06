@@ -43,28 +43,40 @@ class Vehicle:
         cpu_deadline = time.thread_time() + TELEMETRY_POLL_CPU_S
         messages = []
         pending = True
+        limit = "message_limit"
         for _ in range(TELEMETRY_POLL_MAX_MESSAGES):
             message = self.link.recv_match(blocking=False)
             if message is None:
                 if not self.link.select(0):
                     pending = self.link.mav.buf_len() > 0
+                    limit = "parser_pending"
                     break
             elif message.get_srcSystem() == 1 and message.get_srcComponent() == 1:
                 messages.append(message)
             if time.thread_time() >= cpu_deadline:
+                limit = "cpu_limit"
                 break
-        if pending and (self.link.select(0) or self.link.mav.buf_len()):
+        socket_pending = pending and self.link.select(0)
+        parser_pending = pending and not socket_pending and self.link.mav.buf_len()
+        if socket_pending or parser_pending:
+            entering_discard = not self.discard_until_drained
             self.resync_required = {"HEARTBEAT", "LOCAL_POSITION_NED", "ATTITUDE"}
             self.attitude = None
             self.position = None
             self.landed = None
             self.discard_until_drained = True
+            if entering_discard:
+                remainder = "socket" if socket_pending else "parser"
+                on_event("px4", "rx_resync", f"batch_discarded:{limit}:{remainder}")
             return False
         self.last_drained = now
         if self.discard_until_drained:
             self.discard_until_drained = False
+            missing = ",".join(sorted(self.resync_required))
+            on_event("px4", "rx_resync", f"drained_batch_discarded:missing={missing}")
             return False
 
+        missing_before = len(self.resync_required)
         for message in messages:
             kind = message.get_type()
             if (kind == "EXTENDED_SYS_STATE"
@@ -90,6 +102,9 @@ class Vehicle:
                 self.position = message
             elif kind == "COMMAND_ACK":
                 on_event("px4", f"command_{message.command}_ack", message.result)
+        if len(self.resync_required) < missing_before:
+            missing = ",".join(sorted(self.resync_required))
+            on_event("px4", "rx_resync", f"missing={missing}" if missing else "restored")
         return (not self.resync_required
                 and "HEARTBEAT" in self.received and "LOCAL_POSITION_NED" in self.received)
 
