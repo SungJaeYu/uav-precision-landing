@@ -179,12 +179,15 @@ detector, and pass `--camera-recording dense --blackout-s 3` to both trials.
 Compare images with similar camera height and pad position, then run the
 blackout transport checker and touchdown evaluator on each trial.
 
-Set `SITL_GROUND_SURFACE=grass` for a second ground texture with grass
-blades, clumps and pale, broken-edged patches over a soil band. The generator
-and its bundled PNG live in `sim/pad/grass_ground/`. The pattern is a flat
-visual material. Use `SITL_LIGHTING=overcast` to raise the ambient contribution,
-reduce direct sunlight and disable sun shadows in the rendered camera view.
-Lighting defaults to `clear` and can be selected independently of the surface.
+Set `SITL_GROUND_SURFACE=grass` to use the bundled procedural grass tile.
+Set `SITL_GROUND_SURFACE=field` to use a photographed aerial grass-and-rock
+surface with 2K diffuse and normal maps at the source scale of 15 m per
+tile. Both options use the same ground collision and landing pad.
+[Field asset source and license](../../sim/pad/field_ground/README.md).
+
+Use `SITL_LIGHTING=overcast` to raise the ambient contribution, reduce direct
+sunlight and disable sun shadows in the rendered camera view. Lighting
+defaults to `clear` and can be selected independently of the surface.
 
 ### Weather in the simulator
 

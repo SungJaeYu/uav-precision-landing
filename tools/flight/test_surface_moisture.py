@@ -10,7 +10,7 @@ class WetSurfaceTest(unittest.TestCase):
     def test_wet_scene_preserves_physics_lighting_and_marker_art(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
-            for ground in ("plain", "concrete", "grass"):
+            for ground in ("plain", "concrete", "grass", "field"):
                 with self.subTest(ground=ground):
                     dry, wet = root / "dry.sdf", root / "wet.sdf"
                     write_world(dry, ground_surface=ground, lighting="overcast")
@@ -29,6 +29,8 @@ class WetSurfaceTest(unittest.TestCase):
                                         float(reference.findtext("diffuse").split()[0]))
                         self.assertEqual(material.findtext("pbr/metal/albedo_map"),
                                          reference.findtext("pbr/metal/albedo_map"))
+                        self.assertEqual(material.findtext("pbr/metal/normal_map"),
+                                         reference.findtext("pbr/metal/normal_map"))
                         visual.remove(material)
                         visual.append(reference)
                     self.assertEqual(ET.tostring(actual), ET.tostring(expected))

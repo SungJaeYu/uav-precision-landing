@@ -75,8 +75,48 @@ class FlightSceneTest(unittest.TestCase):
             actual.find(albedo).text = expected.findtext(albedo)
             self.assertEqual(ET.tostring(expected), ET.tostring(actual))
 
-    def test_overcast_cli_changes_only_lighting_for_plain_and_grass(self):
-        for surface in ("plain", "grass"):
+    def test_field_cli_uses_15_meter_tiles_and_preserves_the_world(self):
+        with TemporaryDirectory() as directory:
+            plain = Path(directory) / "plain.sdf"
+            field = Path(directory) / "field.sdf"
+            write_world(plain, (0.4, -0.8))
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "tools/flight/scene.py"), str(field),
+                 "--spawn-xy", "0.4", "-0.8", "--ground-surface", "field"],
+                cwd=directory, capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            expected = ET.parse(plain).getroot()
+            actual = ET.parse(field).getroot()
+            visual = actual.find(GROUND_VISUAL)
+            material = visual.find("material/pbr/metal")
+            for tag, filename in (
+                ("albedo_map", "aerial_grass_rock_diff_2k.jpg"),
+                ("normal_map", "aerial_grass_rock_nor_gl_2k.jpg"),
+            ):
+                uri = material.findtext(tag)
+                self.assertEqual(uri, f"model://field_ground/materials/{filename}")
+                asset = ROOT / "sim/pad" / uri.removeprefix("model://")
+                self.assertTrue(asset.read_bytes().startswith(bytes.fromhex("ffd8ff")))
+            uri = visual.findtext("geometry/mesh/uri")
+            self.assertTrue(uri.startswith("model://"))
+            mesh = ROOT / "sim/pad" / uri.removeprefix("model://")
+            rows = [line.split() for line in mesh.read_text().splitlines()]
+            vertices = [tuple(map(float, row[1:])) for row in rows if row and row[0] == "v"]
+            texcoords = [tuple(map(float, row[1:])) for row in rows if row and row[0] == "vt"]
+            self.assertEqual(vertices, [(-10, -10, 0), (10, -10, 0), (10, 10, 0), (-10, 10, 0)])
+            for index, (x, y, _) in enumerate(vertices):
+                u, v = texcoords[index]
+                self.assertAlmostEqual(15 * (u - texcoords[0][0]), x + 10)
+                self.assertAlmostEqual(15 * (v - texcoords[0][1]), y + 10)
+
+            ground = actual.find(GROUND_LINK)
+            ground.remove(visual)
+            ground.append(expected.find(GROUND_VISUAL))
+            self.assertEqual(ET.tostring(expected), ET.tostring(actual))
+
+    def test_overcast_cli_changes_only_lighting_across_ground_surfaces(self):
+        for surface in ("plain", "grass", "field"):
             with self.subTest(surface=surface), TemporaryDirectory() as directory:
                 clear = Path(directory) / "clear.sdf"
                 overcast = Path(directory) / "overcast.sdf"
