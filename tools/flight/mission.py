@@ -2,7 +2,7 @@
 
 import argparse
 from collections import deque
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 import json
 from math import hypot, isfinite
@@ -21,15 +21,16 @@ from gz.msgs10.image_pb2 import Image
 from gz.msgs10.pose_v_pb2 import Pose_V
 from gz.transport13 import Node
 
+from alignment import DistinctAlignment, FrameOrder, ImageMailbox
 from geometry import camera_pose_ned, velocity_request
 from evidence_writer import ControlTiming, EvidenceWriter
-from handoff import LandingDwell
+from handoff import LandingDwell, retry_land_due
 from perception_worker import PerceptionWorker, create_detector
 from scene import CAMERA_TOPIC, PAD_CONTACT_TOPIC, ROOT, VEHICLE, WORLD
 from vehicle import Vehicle
 from watchdog import (
     OBSERVATION_LIFETIME_NS, DecisionBridge, LeaseExpiration, VelocityWatchdog,
-    drain_after_shutdown, frame_rejection, guidance_fault,
+    drain_after_shutdown, guidance_fault,
 )
 
 sys.path.insert(0, str(ROOT))
@@ -59,6 +60,7 @@ class Gazebo:
         self.node = Node()
         self.lock = Lock()
         self.clock_ns = 0
+        self.images = ImageMailbox()
         self.last_image = None
         self.frame_id = 0
         self.image_epoch = 0
@@ -68,6 +70,7 @@ class Gazebo:
         self.last_contact_ns = -1
         self.reset = False
         self.capture_gap = False
+        self.on_observation_change = lambda: None
         for message, topic, handler in [
             (Clock, f"/world/{WORLD}/clock", self.on_clock),
             (Image, CAMERA_TOPIC, self.on_image),
@@ -82,20 +85,29 @@ class Gazebo:
         with self.lock:
             self.reset |= current < self.clock_ns
             self.clock_ns = current
+        self.on_observation_change()
 
     def on_image(self, message):
         with self.lock:
-            self.frame_id += 1
             stamp = stamp_ns(message.header.stamp)
-            frame = Frame(1, self.image_epoch, self.frame_id, stamp,
-                          max(stamp, self.clock_ns), "simulation")
-            self.last_image = frame, time.monotonic(), message
+            frame = Frame(1, self.image_epoch, 0, stamp, max(stamp, self.clock_ns), "simulation")
+            self.images.offer((frame, time.monotonic(), message), self.clock_ns)
 
     def restart_image_epoch(self):
         with self.lock:
             self.image_epoch += 1
+            self.images = ImageMailbox()
             self.last_image = None
-            return self.image_epoch
+            epoch = self.image_epoch
+        self.on_observation_change()
+        return epoch
+
+    @contextmanager
+    def observation_current(self, captured_ns, epoch):
+        # Keep clock and epoch stable through the checks and the transport write.
+        with self.lock:
+            yield (not self.reset and epoch == self.image_epoch
+                   and 0 <= self.clock_ns - captured_ns < OBSERVATION_LIFETIME_NS)
 
     def on_poses(self, message):
         for pose in message.pose:
@@ -127,6 +139,12 @@ class Gazebo:
 
     def snapshot(self):
         with self.lock:
+            candidate = self.images.read(self.clock_ns, time.monotonic())
+            if candidate is not None:
+                frame, received, message = candidate
+                if self.last_image is None or frame.captured_ns > self.last_image[0].captured_ns:
+                    self.frame_id += 1
+                    self.last_image = replace(frame, frame_id=self.frame_id), received, message
             records = list(self.truth)
             contacts = list(self.contacts)
             self.truth.clear()
@@ -233,18 +251,22 @@ def finish_evidence(watchdog, evidence):
 
 
 def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blackout_s, injected_fault):
+    gazebo.on_observation_change = watchdog.clock_updated
     wall_started = time.monotonic()
     started_ns = None
     home = None
     last_stream_request = last_mission_command = float("-inf")
     phase = "prepare"
-    last_frame_id = 0
+    frame_order = FrameOrder(run_id=1)
+    alignment = DistinctAlignment()
+    alignment_valid_until = float("-inf")
     last_observation = None
     received = float("-inf")
     landing_dwell = LandingDwell(
         LAND_HANDOFF_DWELL_NS, LAND_HANDOFF_MIN_DISTINCT_FRAMES, OBSERVATION_LIFETIME_NS,
     )
     was_airborne = False
+    land_handoff_requested_s = None
     land_handoff_observed = False
     first_airborne_ns = None
     blackout_start_ns = None
@@ -327,6 +349,11 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
             if passive_mode_changed_ns is not None and now_ns - passive_mode_changed_ns >= 5 * NANOSECONDS:
                 evidence.event("watchdog", "stream_loss_capture_complete", "true")
                 return
+        if (phase == "guidance" and land_handoff_requested_s is not None
+                and vehicle.mode in ("LAND", "AUTO_LAND")):
+            watchdog.disarm()
+            phase = "land"
+            evidence.event("controller", "phase", phase)
         if phase != "guidance" and image and vehicle.attitude:
             evidence.camera(image, vehicle.attitude, phase)
         if phase == "guidance":
@@ -347,25 +374,31 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
             if blackout_start_ns is not None:
                 if now_ns < blackout_end_ns:
                     evidence.event("controller", "image_blackout", "active")
-                    last_observation = None
                     supply_frame = False
                 elif not blackout_recovered:
                     evidence.event("controller", "image_blackout", "complete")
                     supply_frame = bool(image) and image[0].captured_ns >= blackout_end_ns
             rejection = "missing_frame"
-            if image and fresh_attitude and supply_frame:
-                rejection = frame_rejection(
-                    image[0], now_ns, last_frame_id, run_id=1, epoch=image_epoch,
-                )
+            new_observation = False
+            if (not fresh_attitude or not supply_frame or tick >= alignment_valid_until
+                    or (last_observation is not None
+                        and now_ns - last_observation["frame"]["captured_ns"]
+                        >= OBSERVATION_LIFETIME_NS)):
+                alignment.invalidate()
+                last_observation = None
+            if image and supply_frame:
+                rejection = frame_order.accept(image[0], now_ns, image_epoch)
+                if rejection is None and not fresh_attitude:
+                    rejection = "stale_attitude"
                 if rejection is None:
-                    last_frame_id = image[0].frame_id
                     with evidence.timing.measure("perception"):
                         last_observation, received = raw_observation(observer, image, vehicle.attitude)
                     if last_observation is None:
                         rejection = "perception_worker_pending"
                     else:
+                        new_observation = True
                         evidence.camera(image, vehicle.attitude, phase, valid=last_observation["valid"])
-                elif rejection in ("expired_image", "wrong_image_epoch"):
+                elif rejection != "reused_image":
                     last_observation = None
                     evidence.event("watchdog", "image_rejected", rejection)
             offset = None
@@ -376,40 +409,58 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
                                       else "awaiting_post_fault_image")
             if last_observation is not None:
                 observation_reason = last_observation["reason"]
-                if fresh_attitude and tick - received < 0.25 and last_observation["valid"]:
+                if fresh_attitude and last_observation["valid"]:
                     offset = last_observation["offset_ned_m"]
                     captured_ms = last_observation["frame"]["captured_ns"] // 1_000_000
             now_ms = now_ns // 1_000_000
             center = hypot(*offset[:2]) if offset is not None else 0
+            frame = None
+            if offset is not None:
+                metadata = last_observation["frame"]
+                frame = metadata["epoch"], metadata["captured_ns"]
             with evidence.timing.measure("decision"):
-                state, descend, reason = bridge.decide(now_ms, captured_ms, center)
+                decision = bridge.decide(now_ms, captured_ms, center)
+                state, descend, reason = alignment.gate(decision, frame, center)
             descent_allowed = state == "Descend" and descend == "1"
             velocity = velocity_request(state, descent_allowed, offset)
             if offset is not None and offset[2] <= TERMINAL_APPROACH_HEIGHT_M:
                 down_limit = (0.0 if offset[2] <= LAND_HANDOFF_HEIGHT_M
                               else TERMINAL_APPROACH_SPEED_M_S)
                 velocity = (*velocity[:2], min(velocity[2], down_limit))
-            remaining_s = None
-            valid_until = float("-inf")
+            valid_until = None
             capture_ns = None
+            observation_current = None
             if offset is not None:
-                capture_ns = last_observation["frame"]["captured_ns"]
-                clock_age = (now_ns - capture_ns) / NANOSECONDS
-                after_decision = time.monotonic()
-                age_s = max(clock_age + after_decision - tick, after_decision - received)
-                remaining_s = min(
-                    OBSERVATION_LIFETIME_NS / NANOSECONDS - age_s,
-                    ATTITUDE_LIFETIME_S - (after_decision - attitude_received),
+                capture_ns = metadata["captured_ns"]
+                valid_until = min(
+                    tick + (capture_ns + OBSERVATION_LIFETIME_NS - now_ns) / NANOSECONDS,
+                    received + OBSERVATION_LIFETIME_NS / NANOSECONDS,
+                    attitude_received + ATTITUDE_LIFETIME_S,
                 )
-                valid_until = after_decision + remaining_s
+                if not new_observation:
+                    valid_until = min(valid_until, alignment_valid_until)
+
+                def observation_current(captured_ns=capture_ns, epoch=metadata["epoch"]):
+                    return gazebo.observation_current(captured_ns, epoch)
+
+            alignment_valid_until = valid_until if valid_until is not None else float("-inf")
             with evidence.timing.measure("setpoint"):
-                velocity = watchdog.publish(velocity, observation_remaining_s=remaining_s)
-            if time.monotonic() >= valid_until and offset is not None:
-                observation_reason = "expired_before_publish"
-            guided = state != "Hold" and time.monotonic() < valid_until
+                velocity = watchdog.publish(
+                    velocity, observation_deadline_s=valid_until,
+                    observation_current=observation_current,
+                )
+            guided = False
+            if observation_current is not None:
+                with observation_current() as fresh:
+                    fresh = fresh and time.monotonic() < valid_until
+                if not fresh:
+                    observation_reason = "expired_before_publish"
+                    alignment.invalidate()
+                    last_observation = None
+                guided = fresh and state != "Hold"
             evidence.event("controller", "vision_guidance", str(guided).lower())
             evidence.decisions.writerow([
-                now_ns / NANOSECONDS, last_frame_id, now_ms - captured_ms if offset else "",
+                now_ns / NANOSECONDS, frame_order.last_id, now_ms - captured_ms if offset else "",
                 observation_reason, state, reason, *(offset or ("", "", "")), *velocity,
             ])
             if injected_fault and not injected and velocity[2] > 0:
@@ -461,7 +512,7 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
             if (recovery_pending and now_ns >= replay_until_ns and guided
                     and last_observation["frame"]["captured_ns"] >= replay_until_ns):
                 recovery_pending = False
-                evidence.event("watchdog", "fresh_image_reacquired", last_frame_id)
+                evidence.event("watchdog", "fresh_image_reacquired", frame_order.last_id)
             if (blackout_s and velocity[2] > 0 and blackout_start_ns is None
                     and position.vz >= BLACKOUT_MIN_DESCENT_SPEED_M_S):
                 blackout_start_ns = now_ns
@@ -483,20 +534,37 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
                       and not recovery_pending
                       and (blackout_start_ns is None or blackout_recovered))
             if landing_dwell.observe(capture_ns, stable=stable):
-                phase = "land"
-                watchdog.disarm()
-                last_mission_command = float("-inf")
-                evidence.event("controller", "phase", phase)
+                @contextmanager
+                def land_guard():
+                    with observation_current() as fresh:
+                        yield (fresh and time.monotonic() < valid_until
+                               and vehicle.mode == "OFFBOARD" and vehicle.armed)
+
+                watchdog.hold()
+                if vehicle.land(send_guard=land_guard):
+                    phase = "land"
+                    land_handoff_requested_s = time.monotonic()
+                    evidence.event("controller", "phase", phase)
+                else:
+                    alignment.invalidate()
+                    last_observation = None
+                    landing_dwell.observe(capture_ns, stable=False)
         if phase == "land":
             land_handoff_observed |= vehicle.mode in ("LAND", "AUTO_LAND")
             if land_handoff_observed and was_airborne and vehicle.landed is True and not vehicle.armed:
                 evidence.event("controller", "phase", "finished")
                 return
-            if vehicle.mode == "OFFBOARD" and vehicle.armed:
+            if vehicle.mode == "OFFBOARD" and vehicle.armed and tick > land_handoff_requested_s:
                 vehicle.setpoint(velocity=(0, 0, 0))
-                if not land_handoff_observed and tick - last_mission_command > 0.75:
-                    vehicle.land()
-                    last_mission_command = tick
+                heartbeat_received = vehicle.received.get("HEARTBEAT", float("-inf"))
+                if not land_handoff_observed and retry_land_due(
+                    tick, land_handoff_requested_s, heartbeat_received,
+                ):
+                    alignment.invalidate()
+                    last_observation = None
+                    landing_dwell.observe(None, stable=False)
+                    phase = "guidance"
+                    evidence.event("controller", "phase", phase)
         evidence.timing.finish()
         time.sleep(max(0.0, 0.05 - (time.monotonic() - tick)))
     raise RuntimeError(f"{'simulation' if reached_deadline else 'wall-clock'} deadline in {phase}")

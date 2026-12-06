@@ -1,3 +1,6 @@
+from contextlib import nullcontext
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 from subprocess import Popen as subprocess_popen
 import sys
 from threading import Event
@@ -36,27 +39,56 @@ class DecisionBridgeTest(unittest.TestCase):
 
 
 class VelocityWatchdogTest(unittest.TestCase):
+    @staticmethod
+    def record_velocity(commands):
+        def send(*, velocity, send_guard=None):
+            with send_guard() if send_guard else nullcontext(True) as current:
+                transmitted = velocity if current else (0, 0, 0)
+                commands.append(transmitted)
+                return transmitted
+
+        return send
+
     def test_observation_expires_before_execution_lease_but_fresh_intent_recovers(self):
         held = Event()
         commands = []
+        record = self.record_velocity(commands)
 
-        def send(*, velocity):
-            commands.append(velocity)
-            if velocity == (0, 0, 0):
+        def send(**kwargs):
+            transmitted = record(**kwargs)
+            if transmitted == (0, 0, 0):
                 held.set()
+            return transmitted
 
         with VelocityWatchdog(send, lease_s=2.0) as watchdog:
-            watchdog.publish((0, 0, 0.32), observation_remaining_s=0.01)
+            watchdog.publish((0, 0, 0.32), observation_deadline_s=time.monotonic() + 0.01)
             self.assertTrue(held.wait(0.5))
             self.assertFalse(watchdog.expired)
-            watchdog.publish((0, 0, 0.16), observation_remaining_s=0.5)
+            watchdog.publish((0, 0, 0.16), observation_deadline_s=time.monotonic() + 0.5)
             self.assertEqual(commands, [(0, 0, 0.32), (0, 0, 0), (0, 0, 0.16)])
 
-    def test_nonpositive_observation_lease_suppresses_movement_immediately(self):
+    def test_absolute_observation_deadline_is_not_renewed_on_publish(self):
         commands = []
-        with VelocityWatchdog(lambda **command: commands.append(command["velocity"])) as watchdog:
-            watchdog.publish((0, 0, 0.32), observation_remaining_s=0)
+        watchdog = VelocityWatchdog(self.record_velocity(commands))
+        with patch("watchdog.time.monotonic", return_value=10.2):
+            self.assertEqual(watchdog.publish((0, 0, 0.32), observation_deadline_s=10.2),
+                             (0, 0, 0))
         self.assertEqual(commands, [(0, 0, 0)])
+
+    def test_clock_update_neutralizes_held_intent_before_wall_deadline(self):
+        commands = []
+        current = True
+        with VelocityWatchdog(self.record_velocity(commands), lease_s=10) as watchdog:
+            watchdog.publish((0, 0, 0.32), observation_deadline_s=time.monotonic() + 5,
+                             observation_current=lambda: nullcontext(current))
+            current = False
+            watchdog.clock_updated()
+            expiry = watchdog.expirations.get(timeout=1.0)
+            self.assertFalse(watchdog.expired)
+        self.assertEqual(commands, [(0, 0, 0.32), (0, 0, 0)])
+        self.assertEqual(expiry.cause, "observation_sim_invalid")
+        self.assertIsNone(expiry.deadline_s)
+        self.assertEqual(expiry.checked_by, "watchdog")
 
     def test_stalled_producer_expires_downward_setpoint(self):
         commands = []
@@ -164,6 +196,69 @@ class VelocityWatchdogTest(unittest.TestCase):
         self.assertEqual(frame_rejection(old, 200_000_002, 10, run_id=1, epoch=2),
                          "expired_image")
         self.assertIsNone(frame_rejection(fresh, 200_000_002, 10, run_id=1, epoch=2))
+
+
+class SerializedTransportTest(unittest.TestCase):
+    def setUp(self):
+        names = ("AX", "AY", "AZ", "YAW", "YAW_RATE", "X", "Y", "Z", "VX", "VY", "VZ")
+        mav = SimpleNamespace(**{f"POSITION_TARGET_TYPEMASK_{name}_IGNORE": 1 << index
+                                 for index, name in enumerate(names)},
+                              MAV_FRAME_LOCAL_NED=1, MAV_CMD_NAV_LAND=21)
+        pymavlink = SimpleNamespace(mavutil=SimpleNamespace(mavlink=mav))
+        spec = spec_from_file_location("vehicle", Path(__file__).with_name("vehicle.py"))
+        module = module_from_spec(spec)
+        with patch.dict(sys.modules, {"pymavlink": pymavlink}):
+            spec.loader.exec_module(module)
+        self.clock = SimpleNamespace(now=10.0)
+        self.clock.monotonic = lambda: self.clock.now
+        self.addCleanup(patch.stopall)
+        patch.object(module, "time", self.clock).start()
+        patch("watchdog.time", self.clock).start()
+        self.velocity_packets = []
+        self.commands = []
+        self.vehicle = module.Vehicle.__new__(module.Vehicle)
+        self.vehicle.started = 10.0
+        self.vehicle.link = SimpleNamespace(mav=SimpleNamespace(
+            set_position_target_local_ned_send=lambda *fields: self.velocity_packets.append(fields),
+            command_long_send=lambda *fields: self.commands.append(fields),
+        ))
+
+    def advance_clock_under_send_lock(self, now):
+        clock = self.clock
+
+        class SendLock:
+            def __enter__(self):
+                clock.now = now
+
+            def __exit__(self, *_):
+                pass
+
+        self.vehicle.send_lock = SendLock()
+
+    def test_absolute_lease_expires_while_waiting_for_transport(self):
+        self.advance_clock_under_send_lock(10.2)
+        watchdog = VelocityWatchdog(self.vehicle.setpoint)
+        self.assertEqual(watchdog.publish((0, 0, 0.32), observation_deadline_s=10.2),
+                         (0, 0, 0))
+        self.assertEqual([packet[8:11] for packet in self.velocity_packets], [(0, 0, 0)])
+
+    def test_gazebo_freshness_is_checked_after_transport_lock(self):
+        self.advance_clock_under_send_lock(10.05)
+        watchdog = VelocityWatchdog(self.vehicle.setpoint)
+        self.assertEqual(watchdog.publish(
+            (0, 0, 0.32), observation_deadline_s=10.2,
+            observation_current=lambda: nullcontext(self.clock.now < 10.05),
+        ), (0, 0, 0))
+        self.assertEqual([packet[8:11] for packet in self.velocity_packets], [(0, 0, 0)])
+
+    def test_land_command_rechecks_freshness_after_transport_lock(self):
+        send_guard = lambda: nullcontext(self.clock.now < 10.2)
+        self.advance_clock_under_send_lock(10.2)
+        self.assertFalse(self.vehicle.land(send_guard=send_guard))
+        self.assertEqual(self.commands, [])
+        self.advance_clock_under_send_lock(10.1)
+        self.assertTrue(self.vehicle.land(send_guard=send_guard))
+        self.assertEqual([command[2] for command in self.commands], [21])
 
 
 class BlackoutProofTest(unittest.TestCase):

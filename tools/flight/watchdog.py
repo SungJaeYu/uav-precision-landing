@@ -1,12 +1,12 @@
 """Bound the decision response and lease for companion velocity intents."""
 
 from collections import namedtuple
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import os
 import selectors
 import subprocess
 from queue import SimpleQueue
-from threading import Condition, Thread
+from threading import Event, RLock, Thread
 import time
 
 
@@ -70,10 +70,12 @@ class VelocityWatchdog:
         self.send = send
         self.lease_s = lease_s
         self.control_timing = control_timing
-        self.condition = Condition()
+        self.condition = RLock()
+        self.changed = Event()
         self.stop = False
         self.execution_deadline = None
         self.observation_deadline = None
+        self.observation_current = None
         self.expirations = SimpleQueue()
         self.neutral = True
         self.expired = False
@@ -83,25 +85,42 @@ class VelocityWatchdog:
         self.thread.start()
         return self
 
-    def publish(self, velocity, *, observation_remaining_s=None):
+    def publish(self, velocity, *, observation_deadline_s=None, observation_current=None):
         with self.condition:
             now = time.monotonic()
             self._expire_due(now, "publish")
             if self.expired:
                 raise RuntimeError("companion velocity intent expired")
-            if observation_remaining_s is not None and observation_remaining_s <= 0:
-                velocity = (0, 0, 0)
-            self.send(velocity=velocity)
-            self.publish_started_s = now
-            self.publish_returned_s = time.monotonic()
+            execution_deadline = self.execution_deadline
+            if observation_deadline_s is None:
+                self.send(velocity=velocity)
+            else:
+                @contextmanager
+                def send_guard():
+                    with observation_current() if observation_current else nullcontext(True) as fresh:
+                        send_time = time.monotonic()
+                        yield (fresh and send_time < observation_deadline_s
+                               and (execution_deadline is None or send_time < execution_deadline))
+
+                velocity = self.send(velocity=velocity, send_guard=send_guard)
+            sent_at = time.monotonic()
             self.neutral = velocity == (0, 0, 0)
+            self.observation_deadline = None
+            self.observation_current = None
+            self._expire_due(sent_at, "publish")
+            if self.expired:
+                raise RuntimeError("companion velocity intent expired")
+            self.publish_started_s = now
+            self.publish_returned_s = sent_at
             self.execution_deadline = now + self.lease_s
-            self.observation_deadline = (
-                None if self.neutral or observation_remaining_s is None
-                else now + observation_remaining_s
-            )
-            self.condition.notify()
+            self.observation_deadline = None if self.neutral else observation_deadline_s
+            self.observation_current = None if self.neutral else observation_current
+            self.changed.set()
             return velocity
+
+    def clock_updated(self):
+        if self.observation_current is not None:
+            self.changed.set()
 
     def hold(self):
         with self.condition:
@@ -116,23 +135,30 @@ class VelocityWatchdog:
     def _cancel(self):
         self.execution_deadline = None
         self.observation_deadline = None
-        self.condition.notify()
+        self.observation_current = None
+        self.changed.set()
 
     def _expire_due(self, now, checked_by):
         execution_due = self.execution_deadline is not None and now >= self.execution_deadline
         observation_due = (
             self.observation_deadline is not None and now >= self.observation_deadline
         )
-        if not (execution_due or observation_due):
+        simulation_invalid = False
+        if not (execution_due or observation_due) and self.observation_current is not None:
+            with self.observation_current() as fresh:
+                simulation_invalid = not fresh
+        if not (execution_due or observation_due or simulation_invalid):
             return
-        reason, deadline = (
-            ("execution_lease", self.execution_deadline) if execution_due
-            else ("observation_lease", self.observation_deadline)
-        )
         if execution_due:
+            reason, deadline = "execution_lease", self.execution_deadline
             self.expired = True
             self.execution_deadline = None
+        elif observation_due:
+            reason, deadline = "observation_lease", self.observation_deadline
+        else:
+            reason, deadline = "observation_sim_invalid", None
         self.observation_deadline = None
+        self.observation_current = None
         zero_started = zero_returned = None
         if not self.neutral:
             zero_started = time.monotonic()
@@ -148,20 +174,23 @@ class VelocityWatchdog:
         ))
 
     def _run(self):
-        with self.condition:
-            while not self.stop:
+        while True:
+            with self.condition:
+                self.changed.clear()
+                if self.stop:
+                    return
                 now = time.monotonic()
                 self._expire_due(now, "watchdog")
                 deadlines = [
                     deadline for deadline in (self.execution_deadline, self.observation_deadline)
                     if deadline is not None
                 ]
-                self.condition.wait(max(0, min(deadlines) - now) if deadlines else None)
+            self.changed.wait(max(0, min(deadlines) - time.monotonic()) if deadlines else None)
 
     def __exit__(self, *_):
         with self.condition:
             self.stop = True
-            self.condition.notify()
+            self.changed.set()
         self.thread.join()
 
 

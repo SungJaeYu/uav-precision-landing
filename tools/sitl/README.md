@@ -19,6 +19,13 @@ The project mount supplies the marker, scene, mission code, and acceptance
 limits. The simulator and companion communicate within the container, with
 MAVLink on the container's loopback and no published ports.
 
+The mission checks that capture timestamps strictly increase within each
+camera epoch before running detection. An accepted frame advances this check
+even when detection fails. Descent starts or resumes after two distinct,
+consecutive aligned frames. A cached authorized frame keeps its original
+deadline. The standalone `landing_decision` command accepts one observation per
+line and leaves camera history to its caller.
+
 Append `--blackout-s 1` after the trial name to suppress camera frames for one
 simulated second when the controller first permits descent. For paired
 classical and learned trials, run separate containers with the same blackout

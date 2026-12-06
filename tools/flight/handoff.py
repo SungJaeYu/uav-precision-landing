@@ -1,5 +1,12 @@
 """Accumulate continuously qualified, distinct camera frames for LAND handoff."""
 
+LAND_MODE_WAIT_S = 0.75
+
+
+def retry_land_due(now_s, requested_s, offboard_heartbeat_s):
+    return (now_s - requested_s > LAND_MODE_WAIT_S
+            and offboard_heartbeat_s > requested_s)
+
 
 class LandingDwell:
     def __init__(self, duration_ns, minimum_frames, max_frame_gap_ns):

@@ -1,6 +1,16 @@
 import unittest
 
-from handoff import LandingDwell
+from handoff import LandingDwell, retry_land_due
+
+
+class LandRetryTest(unittest.TestCase):
+    def test_pre_request_offboard_heartbeat_does_not_authorize_retry(self):
+        self.assertFalse(retry_land_due(11.0, 10.0, 9.99))
+        self.assertFalse(retry_land_due(11.0, 10.0, 10.0))
+
+    def test_post_request_offboard_heartbeat_authorizes_retry_after_mode_wait(self):
+        self.assertFalse(retry_land_due(10.75, 10.0, 10.5))
+        self.assertTrue(retry_land_due(10.8, 10.0, 10.5))
 
 
 class LandingDwellTest(unittest.TestCase):

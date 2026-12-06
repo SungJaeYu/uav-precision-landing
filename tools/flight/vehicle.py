@@ -1,7 +1,8 @@
 """MAVLink telemetry and bounded setpoint transport for PX4 SITL."""
 
-import time
+from contextlib import nullcontext
 from threading import Lock
+import time
 
 from pymavlink import mavutil
 
@@ -54,9 +55,14 @@ class Vehicle:
             elif kind == "COMMAND_ACK":
                 on_event("px4", f"command_{message.command}_ack", message.result)
 
-    def command(self, command, *params):
+    def command(self, command, *params, send_guard=None):
         with self.send_lock:
-            self.link.mav.command_long_send(1, 1, command, 0, *params, *[0] * (7 - len(params)))
+            with send_guard() if send_guard else nullcontext(True) as authorized:
+                if authorized:
+                    self.link.mav.command_long_send(
+                        1, 1, command, 0, *params, *[0] * (7 - len(params)),
+                    )
+                return authorized
 
     def request_streams(self):
         for message_id, interval_us in [(30, 50000), (32, 50000), (245, 100000)]:
@@ -68,11 +74,11 @@ class Vehicle:
     def arm(self):
         self.command(MAV.MAV_CMD_COMPONENT_ARM_DISARM, 1)
 
-    def land(self):
-        self.command(MAV.MAV_CMD_NAV_LAND, 0, 0, 0, float("nan"),
-                     float("nan"), float("nan"), float("nan"))
+    def land(self, *, send_guard=None):
+        return self.command(MAV.MAV_CMD_NAV_LAND, 0, 0, 0, float("nan"),
+                            float("nan"), float("nan"), float("nan"), send_guard=send_guard)
 
-    def setpoint(self, *, position=None, velocity=None):
+    def setpoint(self, *, position=None, velocity=None, send_guard=None):
         ignored_aux = (MAV.POSITION_TARGET_TYPEMASK_AX_IGNORE
                        | MAV.POSITION_TARGET_TYPEMASK_AY_IGNORE
                        | MAV.POSITION_TARGET_TYPEMASK_AZ_IGNORE
@@ -85,7 +91,11 @@ class Vehicle:
             mask = (ignored_aux | MAV.POSITION_TARGET_TYPEMASK_VX_IGNORE
                     | MAV.POSITION_TARGET_TYPEMASK_VY_IGNORE | MAV.POSITION_TARGET_TYPEMASK_VZ_IGNORE)
         with self.send_lock:
-            self.link.mav.set_position_target_local_ned_send(
-                int((time.monotonic() - self.started) * 1000), 1, 1, MAV.MAV_FRAME_LOCAL_NED, mask,
-                *(position or (0, 0, 0)), *(velocity or (0, 0, 0)), 0, 0, 0, 0, 0,
-            )
+            with send_guard() if send_guard else nullcontext(True) as authorized:
+                if not authorized:
+                    velocity = (0, 0, 0)
+                self.link.mav.set_position_target_local_ned_send(
+                    int((time.monotonic() - self.started) * 1000), 1, 1, MAV.MAV_FRAME_LOCAL_NED, mask,
+                    *(position or (0, 0, 0)), *(velocity or (0, 0, 0)), 0, 0, 0, 0, 0,
+                )
+                return velocity
