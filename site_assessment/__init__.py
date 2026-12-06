@@ -9,6 +9,7 @@ import numpy as np
 
 from recorded_sensor_quality import Reason, Timestamp, capture_time_issue
 
+from .depth_witness import observed_depth_witness
 from .stereo import reconstruct, repeated_reference_score
 
 __all__ = ["Intrinsics", "Limits", "Report", "assess"]
@@ -276,6 +277,16 @@ def assess(
     coverage = float(np.count_nonzero(measured) / potential_count) if potential_count else 0.0
     metrics["coverage"] = coverage
     if coverage < limits.min_coverage or not spatial_support:
+        if depth_m is not None:
+            witness = observed_depth_witness(
+                x, y, z, np.hypot(ray_x, ray_y), float(click_z[0, 0]),
+                float(np.linalg.norm(click_ray)), reference_height, limits,
+            )
+            if witness is not None:
+                return Report(
+                    "unsuitable", mode, ("observed_depth_plane_violation",),
+                    {**metrics, **witness},
+                )
         return Report("unknown", mode, ("insufficient_footprint_coverage",), metrics)
 
     geometry = _geometry_metrics(x[measured], y[measured], z[measured], error[measured])
