@@ -29,8 +29,9 @@ from perception_worker import PerceptionWorker, create_detector
 from scene import CAMERA_TOPIC, PAD_CONTACT_TOPIC, ROOT, VEHICLE, WORLD
 from vehicle import Vehicle
 from watchdog import (
+    DEFAULT_DECISION_TIMEOUT_S, DEFAULT_EXECUTION_LEASE_S,
     OBSERVATION_LIFETIME_NS, DecisionBridge, LeaseExpiration, VelocityWatchdog,
-    drain_after_shutdown, guidance_fault, telemetry_freshness_fault,
+    drain_after_shutdown, guidance_fault, telemetry_deadlines, telemetry_freshness_fault,
 )
 
 sys.path.insert(0, str(ROOT))
@@ -415,6 +416,7 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
             if injected and injected_fault == "px4_mode_loss":
                 time.sleep(max(0.0, 0.05 - (time.monotonic() - tick)))
                 continue
+            telemetry_valid_until = min(telemetry_deadlines(vehicle))
             attitude_received = vehicle.received.get("ATTITUDE", float("-inf"))
             fresh_attitude = tick - attitude_received < ATTITUDE_LIFETIME_S
             if replayed_image is not None and now_ns < replay_until_ns:
@@ -484,34 +486,39 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
                 down_limit = (0.0 if offset[2] <= LAND_HANDOFF_HEIGHT_M
                               else TERMINAL_APPROACH_SPEED_M_S)
                 velocity = (*velocity[:2], min(velocity[2], down_limit))
-            valid_until = None
+            observation_valid_until = None
+            command_valid_until = None
             capture_ns = None
-            observation_current = None
+            guidance_current = None
             if offset is not None:
                 capture_ns = metadata["captured_ns"]
-                valid_until = min(
+                observation_valid_until = min(
                     tick + (capture_ns + OBSERVATION_LIFETIME_NS - now_ns) / NANOSECONDS,
                     received + OBSERVATION_LIFETIME_NS / NANOSECONDS,
                     attitude_received + ATTITUDE_LIFETIME_S,
                 )
                 if not new_observation:
-                    valid_until = min(valid_until, alignment_valid_until)
+                    observation_valid_until = min(observation_valid_until, alignment_valid_until)
+                command_valid_until = min(observation_valid_until, telemetry_valid_until)
 
-                def observation_current(captured_ns=capture_ns, epoch=metadata["epoch"]):
-                    return gazebo.observation_current(captured_ns, epoch)
+                @contextmanager
+                def guidance_current(captured_ns=capture_ns, epoch=metadata["epoch"]):
+                    with gazebo.observation_current(captured_ns, epoch) as fresh:
+                        yield fresh and guidance_fault(vehicle, time.monotonic()) is None
 
-            alignment_valid_until = valid_until if valid_until is not None else float("-inf")
+            alignment_valid_until = (observation_valid_until if observation_valid_until is not None
+                                     else float("-inf"))
             publish_started = time.monotonic()
             publish_realtime_ns = time.time_ns()
             with evidence.timing.measure("setpoint"):
                 velocity = watchdog.publish(
-                    velocity, observation_deadline_s=valid_until,
-                    observation_current=observation_current,
+                    velocity, observation_deadline_s=command_valid_until,
+                    observation_current=guidance_current,
                 )
             guided = False
-            if observation_current is not None:
-                with observation_current() as fresh:
-                    fresh = fresh and time.monotonic() < valid_until
+            if guidance_current is not None:
+                with guidance_current() as fresh:
+                    fresh = fresh and time.monotonic() < command_valid_until
                 if not fresh:
                     observation_reason = "expired_before_publish"
                     alignment.invalidate()
@@ -528,7 +535,7 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
                 evidence.event("controller", "fault_injected", injected_fault)
                 if injected_fault == "stalled_guidance":
                     with evidence.timing.measure("injected_stall"):
-                        time.sleep(watchdog.lease_s * 2)
+                        time.sleep(watchdog.lease_s + 0.05)
                 elif injected_fault == "exited_bridge":
                     bridge.process.kill()
                     bridge.process.wait()
@@ -590,7 +597,7 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
                     evidence.event("controller", "blackout_recovery_s",
                                    (now_ns - blackout_start_ns) / NANOSECONDS)
                     evidence.event("controller", "image_blackout", "recovered")
-            stable = (guided and time.monotonic() < valid_until and descent_allowed
+            stable = (guided and time.monotonic() < command_valid_until and descent_allowed
                       and center < 0.06 and offset[2] <= LAND_HANDOFF_HEIGHT_M
                       and hypot(position.vx, position.vy) < 0.12 and abs(position.vz) < 0.25
                       and not recovery_pending
@@ -598,9 +605,8 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
             if landing_dwell.observe(capture_ns, stable=stable):
                 @contextmanager
                 def land_guard():
-                    with observation_current() as fresh:
-                        yield (fresh and time.monotonic() < valid_until
-                               and vehicle.mode == "OFFBOARD" and vehicle.armed)
+                    with guidance_current() as fresh:
+                        yield fresh and time.monotonic() < command_valid_until
 
                 watchdog.hold()
                 if vehicle.land(send_guard=land_guard):
@@ -638,6 +644,10 @@ def main():
     parser.add_argument("--decision", required=True, type=Path)
     parser.add_argument("--detector", choices=("classical", "learned"), default="classical")
     parser.add_argument("--model", type=Path, help="learned ONNX model with a sibling JSON manifest")
+    parser.add_argument("--execution-lease-s", type=float, default=DEFAULT_EXECUTION_LEASE_S,
+                        help="maximum time between velocity intent publications")
+    parser.add_argument("--decision-timeout-s", type=float, default=DEFAULT_DECISION_TIMEOUT_S,
+                        help="maximum wait for a decision process response")
     parser.add_argument("--blackout-s", type=float, default=0,
                         help="one simulated camera outage after the first Descend")
     parser.add_argument("--inject-fault",
@@ -648,6 +658,10 @@ def main():
     args = parser.parse_args()
     if (args.detector == "learned") != (args.model is not None):
         parser.error("--model is required exactly when --detector learned is selected")
+    if not isfinite(args.execution_lease_s) or args.execution_lease_s <= 0:
+        parser.error("--execution-lease-s must be positive and finite")
+    if not isfinite(args.decision_timeout_s) or args.decision_timeout_s <= 0:
+        parser.error("--decision-timeout-s must be positive and finite")
     if not isfinite(args.blackout_s) or (args.blackout_s != 0 and args.blackout_s < 0.1):
         parser.error("--blackout-s must be zero or at least 0.1 seconds")
     if args.blackout_s and args.inject_fault:
@@ -659,7 +673,8 @@ def main():
     gazebo = Gazebo()
     observer_context = PerceptionWorker(create_detector, config, args.model)
     vehicle = Vehicle()
-    with observer_context as observer, DecisionBridge(args.decision.resolve()) as bridge, (
+    bridge_context = DecisionBridge(args.decision.resolve(), timeout=args.decision_timeout_s)
+    with observer_context as observer, bridge_context as bridge, (
             args.out / "truth.csv").open("x") as truth, (
             args.out / "events.csv").open("x") as events, (
             args.out / "decisions.csv").open("x") as decisions, (
@@ -670,10 +685,13 @@ def main():
             args.out / "lease-timing.csv").open("x") as lease, EvidenceWriter(args.out) as sink:
         evidence = Evidence(sink, truth, events, decisions, contacts, frames, safety, timing,
                             lease, args.out)
-        watchdog = VelocityWatchdog(vehicle.setpoint, control_timing=evidence.timing)
+        watchdog = VelocityWatchdog(vehicle.setpoint, lease_s=args.execution_lease_s,
+                                    control_timing=evidence.timing)
         with drain_after_shutdown(watchdog, lambda: finish_evidence(watchdog, evidence)):
             evidence.event("controller", "detector", args.detector)
             evidence.event("controller", "land_handoff_height_m", LAND_HANDOFF_HEIGHT_M)
+            evidence.event("watchdog", "execution_lease_s", args.execution_lease_s)
+            evidence.event("watchdog", "decision_timeout_s", args.decision_timeout_s)
             try:
                 if not observer.ready(timeout=5):
                     raise RuntimeError("initial perception worker did not start")

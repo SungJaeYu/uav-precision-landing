@@ -7,6 +7,12 @@ if [[ $# == 0 || ! $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
     exit 2
 fi
 
+mission_wall_timeout_s=${SITL_MISSION_WALL_TIMEOUT_S:-300}
+if [[ ! $mission_wall_timeout_s =~ ^[0-9]+([.][0-9]+)?$ || ! $mission_wall_timeout_s =~ [1-9] ]]; then
+    echo "SITL_MISSION_WALL_TIMEOUT_S must be a positive duration in seconds." >&2
+    exit 2
+fi
+
 for option in SITL_GAZEBO_CPUS SITL_COMPANION_CPUS SITL_PX4_CPUS; do
     cpus=${!option:-}
     [[ -n $cpus ]] || continue
@@ -50,6 +56,13 @@ mkdir "$out"
 work=$(mktemp -d)
 gz_pid= px4_pid= gcs_pid= mission_pid= capture_pid=
 phase=setup
+kill_mission_group() {
+    if [[ -n $mission_pid ]]; then
+        # GNU timeout makes its PID the process group ID.
+        kill -KILL -- "-$mission_pid" 2>/dev/null || true
+    fi
+}
+
 cleanup() {
     printf '%s\n' "$phase" >"$out/trial-phase"
     local pid attempt running
@@ -72,6 +85,7 @@ cleanup() {
     for pid in "${children[@]}"; do
         kill -KILL "$pid" 2>/dev/null || true
     done
+    kill_mission_group
     for pid in "${children[@]}"; do
         wait "$pid" || true
     done
@@ -148,12 +162,21 @@ PX4_GZ_STANDALONE=1 PX4_GZ_MODEL_NAME=landing_x500 PX4_GZ_WORLD=landing_flight \
     exec_on_cpus "${SITL_PX4_CPUS:-}" px4-gazebo -d "$px4/etc" >"$out/px4.log" 2>&1 &
 px4_pid=$!
 
-exec_on_cpus "${SITL_COMPANION_CPUS:-}" python3 "$flight/mission.py" "$@" --out "$out" --decision "$work/decision" \
+exec_on_cpus "${SITL_COMPANION_CPUS:-}" timeout --kill-after=5s "${mission_wall_timeout_s}s" \
+    python3 "$flight/mission.py" \
+    --execution-lease-s 5.0 --decision-timeout-s 1.0 "$@" --out "$out" --decision "$work/decision" \
     >"$out/mission.log" 2>&1 &
 mission_pid=$!
 mission_status=0
 wait "$mission_pid" || mission_status=$?
+kill_mission_group
 mission_pid=
+
+if (( mission_status == 124 || mission_status == 137 )); then
+    phase=mission_timeout
+    echo "Mission hit the wall-clock timeout or was killed (status $mission_status). See $out/mission.log." >&2
+    exit "$mission_status"
+fi
 
 phase=evaluation
 evaluation_status=0

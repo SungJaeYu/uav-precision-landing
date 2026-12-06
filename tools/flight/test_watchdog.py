@@ -62,9 +62,10 @@ class VelocityWatchdogTest(unittest.TestCase):
                 held.set()
             return transmitted
 
-        with VelocityWatchdog(send, lease_s=2.0) as watchdog:
+        with VelocityWatchdog(send, lease_s=5.0) as watchdog:
             watchdog.publish((0, 0, 0.32), observation_deadline_s=time.monotonic() + 0.01)
             self.assertTrue(held.wait(0.5))
+            self.assertEqual(watchdog.expirations.get(timeout=0.5).cause, "observation_lease")
             self.assertFalse(watchdog.expired)
             watchdog.publish((0, 0, 0.16), observation_deadline_s=time.monotonic() + 0.5)
             self.assertEqual(commands, [(0, 0, 0.32), (0, 0, 0), (0, 0, 0.16)])
@@ -80,7 +81,7 @@ class VelocityWatchdogTest(unittest.TestCase):
     def test_clock_update_neutralizes_held_intent_before_wall_deadline(self):
         commands = []
         current = True
-        with VelocityWatchdog(self.record_velocity(commands), lease_s=10) as watchdog:
+        with VelocityWatchdog(self.record_velocity(commands), lease_s=5.0) as watchdog:
             watchdog.publish((0, 0, 0.32), observation_deadline_s=time.monotonic() + 5,
                              observation_current=lambda: nullcontext(current))
             current = False

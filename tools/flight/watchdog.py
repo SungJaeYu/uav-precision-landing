@@ -16,9 +16,12 @@ LeaseExpiration = namedtuple("LeaseExpiration", (
     "control_stage", "stage_started_s", "control_tick_s",
 ))
 
+DEFAULT_EXECUTION_LEASE_S = 0.20
+DEFAULT_DECISION_TIMEOUT_S = 0.10
+
 
 class DecisionBridge:
-    def __init__(self, path, timeout=0.10):
+    def __init__(self, path, timeout=DEFAULT_DECISION_TIMEOUT_S):
         self.path = path
         self.timeout = timeout
 
@@ -66,7 +69,7 @@ class DecisionBridge:
 class VelocityWatchdog:
     """Send a zero setpoint independently when the latest intent expires."""
 
-    def __init__(self, send, lease_s=0.20, *, control_timing=None):
+    def __init__(self, send, lease_s=DEFAULT_EXECUTION_LEASE_S, *, control_timing=None):
         self.send = send
         self.lease_s = lease_s
         self.control_timing = control_timing
@@ -203,10 +206,18 @@ def drain_after_shutdown(watchdog, drain):
         drain()
 
 
+def telemetry_deadlines(vehicle):
+    return (
+        vehicle.received.get("HEARTBEAT", float("-inf")) + 2.5,
+        vehicle.received.get("LOCAL_POSITION_NED", float("-inf")) + 0.5,
+    )
+
+
 def telemetry_freshness_fault(vehicle, now):
-    if now - vehicle.received.get("HEARTBEAT", float("-inf")) >= 2.5:
+    heartbeat_deadline, position_deadline = telemetry_deadlines(vehicle)
+    if now >= heartbeat_deadline:
         return "stale_px4_heartbeat"
-    if now - vehicle.received.get("LOCAL_POSITION_NED", float("-inf")) >= 0.5:
+    if now >= position_deadline:
         return "stale_px4_local_position"
     return None
 

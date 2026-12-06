@@ -18,6 +18,13 @@ if(BUILD_TESTING)
     target_link_libraries(landing_test PRIVATE landing)
     add_test(NAME landing_decisions COMMAND landing_test)
     add_test(NAME landing_demo_sequence COMMAND landing_demo)
+    find_package(Python3 3.10 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME landing_lockstep
+            COMMAND ${CMAKE_COMMAND} -E env LANDING_DECISION_TEST_BINARY=$<TARGET_FILE:landing_decision>
+            ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tools/flight/test_lockstep.py)
+        set_tests_properties(landing_lockstep PROPERTIES TIMEOUT 30)
+    endif()
     set_tests_properties(landing_demo_sequence PROPERTIES
         PASS_REGULAR_EXPRESSION "200 ms: Descend.*201 ms: Hold.*202 ms: Align.*203 ms: Descend")
 endif()

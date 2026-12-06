@@ -238,3 +238,113 @@ class VehicleTelemetryTest(unittest.TestCase):
                                 evidence, 2, 0, None)
 
                 self.assertEqual(commands, [(2, expected_command)])
+
+    def test_guidance_and_land_recheck_telemetry_after_the_tick(self):
+        for phase in ("velocity", "land", "held_velocity"):
+            for stale_kind, age in ((None, 0), ("LOCAL_POSITION_NED", 0.49), ("HEARTBEAT", 2.49)):
+                with self.subTest(phase=phase, kind=stale_kind), load_mission() as mission:
+                    velocities, land_commands, deadline = self.run_delayed_guidance(
+                        mission, phase, stale_kind, age,
+                    )
+                    if phase == "land":
+                        self.assertEqual(land_commands, [] if stale_kind else [True])
+                    elif phase == "held_velocity":
+                        self.assertGreater(velocities[-2 if stale_kind else -1][2], 0)
+                        if stale_kind:
+                            self.assertEqual(velocities[-1], (0, 0, 0))
+                        self.assertAlmostEqual(deadline, 10.11 if stale_kind else 10.30)
+                    elif stale_kind:
+                        self.assertTrue(all(velocity == (0, 0, 0) for velocity in velocities))
+                    else:
+                        self.assertGreater(velocities[-1][2], 0)
+
+    def run_delayed_guidance(self, mission, phase, stale_kind, age):
+        tick = 0
+        delay = 0.0
+        held_deadline = None
+        wall_time = 10.0
+
+        def sleep(_):
+            nonlocal wall_time
+            wall_time += 0.05
+
+        clock = SimpleNamespace(
+            monotonic=lambda: wall_time + delay,
+            time_ns=lambda: tick * 50_000_000,
+            sleep=sleep,
+        )
+        vehicle = self.vehicle
+        vehicle.request_streams = Mock()
+        velocities = []
+        land_commands = []
+
+        def setpoint(*, velocity=None, send_guard=None, **_):
+            if velocity is not None:
+                with send_guard() if send_guard else nullcontext(True) as allowed:
+                    transmitted = velocity if allowed else (0, 0, 0)
+                    velocities.append(transmitted)
+                    return transmitted
+
+        def land(*, send_guard):
+            nonlocal delay
+            delay = 0.02
+            with send_guard() as allowed:
+                if allowed:
+                    land_commands.append(allowed)
+                return allowed
+
+        vehicle.setpoint = setpoint
+        vehicle.land = Mock(side_effect=land)
+        watchdog = VelocityWatchdog(vehicle.setpoint, lease_s=5)
+        gazebo = Mock()
+        gazebo.observation_current.side_effect = lambda *_: nullcontext(True)
+        evidence = Mock(clock_ns=0, states={})
+        evidence.timing.measure.side_effect = lambda *_: nullcontext()
+
+        def snapshot():
+            nonlocal tick, held_deadline
+            tick += 1
+            if phase == "held_velocity" and tick == 4:
+                held_deadline = watchdog.observation_deadline
+                watchdog._expire_due(clock.monotonic(), "watchdog")
+            now_ns = clock.time_ns()
+            frame = SimpleNamespace(run_id=1, epoch=0, frame_id=tick, captured_ns=now_ns)
+            return now_ns, (frame, clock.monotonic(), None), [], [], False, False
+
+        def poll(now, _event):
+            vehicle.position = SimpleNamespace(x=0, y=0, z=0 if tick == 1 else -2.8,
+                                               vx=0, vy=0, vz=0.1)
+            vehicle.mode = "OFFBOARD"
+            vehicle.armed = tick > 1
+            vehicle.landed = tick == 1
+            vehicle.received = dict.fromkeys(("HEARTBEAT", "LOCAL_POSITION_NED", "ATTITUDE"), now)
+            if tick == 3 and stale_kind:
+                vehicle.received[stale_kind] = now - age
+            return True
+
+        def observe(_observer, image, _attitude):
+            frame, received, _ = image
+            return {"frame": vars(frame), "offset_ned_m": (0, 0, 0.9 if phase == "land" else 2.8),
+                    "valid": True, "reason": "detected"}, received
+
+        def decide(*_):
+            nonlocal delay
+            if phase == "velocity" and tick == 3:
+                delay = 0.02
+            return "Descend", "1", "centered"
+
+        gazebo.snapshot.side_effect = snapshot
+        vehicle.poll = poll
+        bridge = SimpleNamespace(decide=decide)
+        with (
+            patch.object(mission, "time", clock),
+            patch("watchdog.time", clock),
+            patch.object(mission, "raw_observation", side_effect=observe),
+            patch.object(mission, "LAND_HANDOFF_DWELL_NS", 0),
+            patch.object(mission, "LAND_HANDOFF_MIN_DISTINCT_FRAMES", 1),
+            self.assertRaisesRegex(RuntimeError, "simulation deadline"),
+        ):
+            mission.run(gazebo, vehicle, None, bridge, watchdog, evidence, 0.11, 0, None)
+        if phase == "land":
+            vehicle.land.assert_called_once()
+        return velocities, land_commands, held_deadline

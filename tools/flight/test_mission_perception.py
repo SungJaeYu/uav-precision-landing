@@ -53,7 +53,9 @@ class MissionPerceptionTest(unittest.TestCase):
                 args = ["mission", "--out", output, "--decision", "decision",
                         "--detector", detector]
                 if model:
-                    args.extend(["--model", str(model)])
+                    args.extend(["--model", str(model), "--execution-lease-s", "5.0",
+                                 "--decision-timeout-s", "1.0"])
+                execution_lease_s, decision_timeout_s = (5.0, 1.0) if model else (0.2, 0.1)
                 latest = {"valid": True}
                 requests = Mock()
                 results = Mock()
@@ -69,7 +71,8 @@ class MissionPerceptionTest(unittest.TestCase):
                     worker.requests = requests
                     worker.results = results
 
-                def run(_gazebo, _vehicle, observer, *_):
+                def run(_gazebo, _vehicle, observer, _bridge, watchdog, *_):
+                    self.assertEqual(watchdog.lease_s, execution_lease_s)
                     pixels = bytes(640 * 480 * 3)
                     message = SimpleNamespace(width=640, height=480, step=1920, data=pixels)
                     attitude = (0.0, 0.1, 0.2)
@@ -92,10 +95,11 @@ class MissionPerceptionTest(unittest.TestCase):
                     patch.object(PerceptionWorker, "_close"),
                     patch("perception_worker.time", SimpleNamespace(monotonic=lambda: 0.0)),
                     patch.object(mission, "Gazebo"),
-                    patch.object(mission, "DecisionBridge", nullcontext),
+                    patch.object(mission, "DecisionBridge", return_value=nullcontext()) as bridge,
                     patch.object(mission, "run", side_effect=run) as run_mission,
                 ):
                     mission.main()
 
                 starts.assert_called_once_with(mission.create_detector, model)
+                bridge.assert_called_once_with(Path("decision").resolve(), timeout=decision_timeout_s)
                 run_mission.assert_called_once()

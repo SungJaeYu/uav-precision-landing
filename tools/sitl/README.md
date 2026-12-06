@@ -87,6 +87,40 @@ px4_mode_loss` to exercise aborted guidance. Inspect `events.csv` for the
 injection and the watchdog response, and `mission.log` for the terminal
 reason. An intentional abort exits nonzero.
 
+### Functional tests on a shared VM
+
+With Python 3.10 or newer available to CMake, build and run the lockstep test
+from the repository root. The test supplies its own clock.
+
+```sh
+cmake -S . -B build/host -DBUILD_TESTING=ON
+cmake --build build/host
+ctest --test-dir build/host -R landing_lockstep --no-tests=error --output-on-failure
+```
+
+The test steps camera time and monotonic time separately. It runs the mission
+loop, C++ decision executable, velocity watchdog and `Vehicle.setpoint` with
+scripted detections and telemetry. It records the arguments passed to a mock
+MAVLink sender, including the first zero after a stall. The Docker trial can
+measure the next two boundaries using the outbound datagrams and PX4 ULog.
+
+For routine Docker trials the execution watchdog allows 5 seconds between
+publications and the decision bridge allows a 1-second wait for a reply.
+Camera observations still expire at 200 ms. The trial records both configured
+execution budgets in `events.csv`. Append both `--execution-lease-s 0.20` and
+`--decision-timeout-s 0.10` to reproduce the earlier budgets. Direct invocation
+of `mission.py` keeps those earlier defaults.
+
+If the entire companion stops responding, its in-process watchdog stops too.
+PX4 handles loss of the Offboard setpoint stream. A separate Linux process
+limits the mission to 300 seconds of guest wall time and allows another five
+seconds for termination. Set `SITL_MISSION_WALL_TIMEOUT_S` on the container
+to override the outer limit. The wrapper records `mission_timeout` and exits
+with 124 or 137 on timeout or forced kill. A forced kill can have other causes.
+Inspect the packet capture and PX4 log for the flight outcome. The simulator
+deadline for scoring a landing is independent of this process supervision.
+Real hardware requires its own end-to-end latency measurements.
+
 For frame-boundary tests, run `--inject-fault aged_image` or
 `--inject-fault previous_image_epoch` in a separate trial. These replay a frame
 with an expired timestamp or previous logical worker epoch and then release
