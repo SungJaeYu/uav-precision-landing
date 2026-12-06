@@ -117,8 +117,31 @@ class FlightSceneTest(unittest.TestCase):
             ground.append(expected.find(GROUND_VISUAL))
             self.assertEqual(ET.tostring(expected), ET.tostring(actual))
 
+    def test_field_snow_cli_changes_only_the_field_albedo(self):
+        with TemporaryDirectory() as directory:
+            field = Path(directory) / "field.sdf"
+            snowy = Path(directory) / "snowy.sdf"
+            write_world(field, ground_surface="field", pad_cover="snow-light")
+            subprocess.run(
+                [sys.executable, str(ROOT / "tools/flight/scene.py"), str(snowy),
+                 "--ground-surface", "field-snow", "--pad-cover", "snow-light"],
+                check=True, cwd=directory,
+            )
+            expected = ET.parse(field).getroot()
+            actual = ET.parse(snowy).getroot()
+            albedo = f"{GROUND_VISUAL}/material/pbr/metal/albedo_map"
+            texture_uri = actual.findtext(albedo)
+            self.assertEqual(
+                texture_uri, "model://field_ground/materials/aerial_grass_rock_snow_diff_2k.jpg",
+            )
+            texture = ROOT / "sim/pad" / texture_uri.removeprefix("model://")
+            with texture.open("rb") as stream:
+                self.assertEqual(stream.read(3), bytes.fromhex("ffd8ff"))
+            actual.find(albedo).text = expected.findtext(albedo)
+            self.assertEqual(ET.tostring(expected), ET.tostring(actual))
+
     def test_overcast_cli_changes_only_lighting_across_ground_surfaces(self):
-        for surface in ("plain", "grass", "field"):
+        for surface in ("plain", "grass", "field", "field-snow"):
             with self.subTest(surface=surface), TemporaryDirectory() as directory:
                 clear = Path(directory) / "clear.sdf"
                 overcast = Path(directory) / "overcast.sdf"

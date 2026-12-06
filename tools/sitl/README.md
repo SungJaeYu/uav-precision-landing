@@ -225,7 +225,8 @@ within 50 ms of capture, the rain image shows only those lens droplets.
 The projection holds the camera pose fixed during each 12 ms exposure.
 Version 1 trials used diagonal streaks moving down the image.
 
-For falling snow over a partly covered pad, pass `-e SITL_PAD_COVER=snow`
+For falling snow over a lightly covered pad in a winter field, pass
+`-e SITL_GROUND_SURFACE=field-snow -e SITL_PAD_COVER=snow-light`
 before the Docker image and `--camera-weather snow --camera-vibration micro`
 after the trial name. Flakes follow a seeded world-space pattern with downward fall speeds,
 horizontal wind and lateral flutter. When a capture has no timely camera pose,

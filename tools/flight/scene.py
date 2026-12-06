@@ -14,7 +14,11 @@ CAMERA_TOPIC = "/landing_flight/camera"
 VEHICLE = "landing_x500"
 PAD_X = 0.48
 PAD_Y = 0.32
-GROUND_SURFACES = ("plain", "concrete", "grass", "field")
+FIELD_ALBEDOS = {
+    "field": "aerial_grass_rock_diff_2k.jpg",
+    "field-snow": "aerial_grass_rock_snow_diff_2k.jpg",
+}
+GROUND_SURFACES = ("plain", "concrete", "grass", *FIELD_ALBEDOS)
 LIGHTING = ("clear", "overcast")
 PAD_COVER_ROUGHNESS = {
     "wet": 0.20, "snow": 0.93, "snow-light": 0.93, "snow-full": 0.93, "leaves": 0.85,
@@ -94,9 +98,9 @@ def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear",
     if ground_surface != "plain":
         albedo = f"{ground_surface}_ground/materials/{ground_surface}.png"
         mesh = "concrete_ground/meshes/surface.obj"
-        if ground_surface == "field":
+        if ground_surface in FIELD_ALBEDOS:
             mesh = "field_ground/meshes/surface.obj"
-            albedo = "field_ground/materials/aerial_grass_rock_diff_2k.jpg"
+            albedo = f"field_ground/materials/{FIELD_ALBEDOS[ground_surface]}"
         ground_link = world.find("model[@name='ground']/link")
         ground_link.remove(ground_link.find("visual[@name='ground']"))
         ground_visual = ET.fromstring(f"""
@@ -117,7 +121,7 @@ def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear",
           </material>
         </visual>
         """)
-        if ground_surface == "field":
+        if ground_surface in FIELD_ALBEDOS:
             material = ground_visual.find("material/pbr/metal")
             normal = ET.SubElement(material, "normal_map", {"type": "tangent"})
             normal.text = "model://field_ground/materials/aerial_grass_rock_nor_gl_2k.jpg"
