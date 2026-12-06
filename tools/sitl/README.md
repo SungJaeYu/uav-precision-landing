@@ -186,6 +186,44 @@ visual material. Use `SITL_LIGHTING=overcast` to raise the ambient contribution,
 reduce direct sunlight and disable sun shadows in the rendered camera view.
 Lighting defaults to `clear` and can be selected independently of the surface.
 
+### Weather in the simulator
+
+Choose the ground, lighting, surface moisture and wind separately using Docker
+environment variables. Camera degradation is a mission option after the trial
+name. All defaults keep the original clear camera, dry materials and calm air.
+
+| Input | Setting | Effect |
+| --- | --- | --- |
+| Camera | `--camera-weather rain` | Moving bright streaks and five fixed lens droplets that displace and blur local image detail |
+| Camera | `--camera-weather fog` | A light veil reduces contrast, with spatially varying transmission |
+| Camera | `--camera-weather lowlight` | Reduced exposure and capture-time-dependent sensor noise |
+| Surfaces | `SITL_SURFACE_MOISTURE=wet` | Darker diffuse materials and lower roughness on the ground, platform and printed marker |
+| Wind | `SITL_WIND_EAST_M_S`, `SITL_WIND_NORTH_M_S`, `SITL_WIND_UP_M_S` | Constant wind velocity components in the Gazebo world frame |
+
+For a rainy camera on wet grass, add `-e SITL_GROUND_SURFACE=grass`,
+`-e SITL_LIGHTING=overcast` and `-e SITL_SURFACE_MOISTURE=wet` before
+the image name. Add `--camera-weather rain --camera-recording dense` after
+the trial name. Rain, fog and low light are reproducible image-space
+approximations. They use camera pixels and capture time. Saved non-clear
+images use lossless PNG and carry the same pixels passed to the perception
+worker. `camera-weather.json` records the profile and transform version.
+The wet setting changes optical materials only. Field rainfall rate,
+visibility, lux, wet friction and water accumulation require separate models
+or measurements.
+
+Positive east wind flows **toward the east**. A negative up component
+represents a downdraft. Nonzero wind enables Gazebo WindEffects on the
+merged vehicle. The test coefficient is 0.2 per second for a linear force
+proportional to link mass and wind-relative velocity. Flight performance and
+signed free-body motion are distinct measurements. The coefficient is
+uncalibrated for the physical aircraft. [Gazebo WindEffects source](https://github.com/gazebosim/gz-sim/blob/gz-sim8_8.15.0/src/systems/wind_effects/WindEffects.cc)
+
+The classical observer uses OpenCV ArUco to decode the designated marker.
+The learned observer runs the bundled ONNX corner and presence network via
+OpenCV DNN. Both turn accepted corners into a relative position with the
+same calibrated pose estimator. Freshness, alignment and landing control
+are checked downstream.
+
 ### Distant takeoff and visual handoff
 
 `SITL_SPAWN_EAST_M` and `SITL_SPAWN_NORTH_M` place the vehicle in the

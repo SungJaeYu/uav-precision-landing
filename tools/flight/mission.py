@@ -22,6 +22,7 @@ from gz.msgs10.pose_v_pb2 import Pose_V
 from gz.transport13 import Node
 
 from alignment import DistinctAlignment, FrameOrder, ImageMailbox
+from camera_weather import CAMERA_WEATHER_PROFILES, CAMERA_WEATHER_VERSION, apply_camera_weather
 from geometry import velocity_request
 from evidence_writer import ControlTiming, EvidenceWriter
 from handoff import LandingDwell, retry_land_due
@@ -60,9 +61,11 @@ def stamp_ns(stamp):
 
 
 class Gazebo:
-    def __init__(self):
+    def __init__(self, camera_weather="clear"):
         self.node = Node()
         self.lock = Lock()
+        self.camera_weather = camera_weather
+        self._weather_image = None
         self.clock_ns = 0
         self.images = ImageMailbox()
         self.last_image = None
@@ -162,11 +165,24 @@ class Gazebo:
             contacts = list(self.contacts)
             self.truth.clear()
             self.contacts.clear()
-            return self.clock_ns, self.last_image, records, contacts, self.reset, self.capture_gap
+            clock_ns, image = self.clock_ns, self.last_image
+            reset, capture_gap = self.reset, self.capture_gap
+        if image is not None and self.camera_weather != "clear":
+            # Only the mission snapshot consumer owns this cache. The
+            # transport callbacks continue receiving images during conversion.
+            frame, received, message = image
+            if self._weather_image is None or self._weather_image[0].frame_id != frame.frame_id:
+                pixels = apply_camera_weather(
+                    image_pixels(message), self.camera_weather, frame.captured_ns,
+                )
+                self._weather_image = frame, received, pixels.tobytes()
+            image = self._weather_image
+        return clock_ns, image, records, contacts, reset, capture_gap
 
 
 class Evidence:
-    def __init__(self, sink, truth, events, decisions, contacts, frames, safety, timing, lease, out):
+    def __init__(self, sink, truth, events, decisions, contacts, frames, safety, timing, lease, out,
+                 camera_weather="clear"):
         self.sink = sink
         self.truth = sink.csv(truth)
         self.events = sink.csv(events)
@@ -180,6 +196,7 @@ class Evidence:
         self.output = out
         self.frame_dir = out / "camera"
         self.frame_dir.mkdir(exist_ok=True)
+        self.camera_suffix = ".jpg" if camera_weather == "clear" else ".png"
         self.last_eligible_capture_ns = 0
         self.last_attempted_capture_ns = -NANOSECONDS
         self.saved_first_valid = False
@@ -222,7 +239,7 @@ class Evidence:
             return
         self.last_attempted_capture_ns = captured_ns
         path = self.frame_dir / (
-            "first-valid.png" if save_first_valid else f"{frame.frame_id:07d}.jpg"
+            "first-valid.png" if save_first_valid else f"{frame.frame_id:07d}{self.camera_suffix}"
         )
         saved = self.sink.submit(self._write_camera, message, path, frame, attitude, phase,
                                  camera=True)
@@ -238,6 +255,9 @@ class Evidence:
 
 
 def image_bytes(message):
+    # Non-clear snapshots already hold validated RGB888 bytes shared by both consumers.
+    if isinstance(message, bytes):
+        return message
     if message.width != 640 or message.height != 480 or message.step != 640 * 3:
         raise RuntimeError("camera dimensions or format do not match calibration")
     pixels = message.data
@@ -728,6 +748,8 @@ def main():
     parser.add_argument("--model", type=Path, help="learned ONNX model with a sibling JSON manifest")
     parser.add_argument("--camera-recording", choices=("sampled", "dense"), default="sampled",
                         help="sample camera evidence or queue every eligible distinct frame")
+    parser.add_argument("--camera-weather", choices=CAMERA_WEATHER_PROFILES, default="clear",
+                        help="transform simulated RGB before perception and evidence capture")
     parser.add_argument("--execution-lease-s", type=float, default=DEFAULT_EXECUTION_LEASE_S,
                         help="maximum time between velocity intent publications")
     parser.add_argument("--decision-timeout-s", type=float, default=DEFAULT_DECISION_TIMEOUT_S,
@@ -763,7 +785,7 @@ def main():
     limits = json.loads((Path(__file__).parent / "acceptance.json").read_text())
     args.out.mkdir(parents=True, exist_ok=True)
     cv2.setNumThreads(1)
-    gazebo = Gazebo()
+    gazebo = Gazebo(camera_weather=args.camera_weather)
     observer_context = PerceptionWorker(create_detector, config, args.model)
     vehicle = Vehicle()
     bridge_context = DecisionBridge(args.decision.resolve(), timeout=args.decision_timeout_s)
@@ -778,7 +800,11 @@ def main():
             args.out / "lease-timing.csv").open("x") as lease, EvidenceWriter(
                 args.out, camera_recording=args.camera_recording) as sink:
         evidence = Evidence(sink, truth, events, decisions, contacts, frames, safety, timing,
-                            lease, args.out)
+                            lease, args.out, camera_weather=args.camera_weather)
+        with (args.out / "camera-weather.json").open("x") as weather:
+            json.dump({"profile": args.camera_weather, "version": CAMERA_WEATHER_VERSION},
+                      weather, indent=2)
+            weather.write("\n")
         watchdog = VelocityWatchdog(vehicle.setpoint, lease_s=args.execution_lease_s,
                                     control_timing=evidence.timing)
         with drain_after_shutdown(watchdog, lambda: finish_evidence(watchdog, evidence, gazebo)):

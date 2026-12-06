@@ -16,16 +16,38 @@ PAD_X = 0.48
 PAD_Y = 0.32
 GROUND_SURFACES = ("plain", "concrete", "grass")
 LIGHTING = ("clear", "overcast")
+PHYSICS_STEP_S = 0.004
+WIND_FORCE_SCALE_S_INV = 0.2
 PAD_CONTACT_TOPIC = (
     f"/world/{WORLD}/model/evaluation_pad/link/platform/sensor/platform_contact/contact"
 )
 
 
-def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear"):
+def wet_material(material):
+    # Optical approximation of a darker, smoother wet surface.
+    for color_name in ("ambient", "diffuse"):
+        color = material.find(color_name)
+        red, green, blue, alpha = map(float, color.text.split())
+        color.text = " ".join(f"{v:g}" for v in (0.62 * red, 0.62 * green, 0.62 * blue, alpha))
+    ET.SubElement(material, "specular").text = "0.45 0.45 0.45 1"
+    metal = material.find("pbr/metal")
+    if metal is None:
+        metal = ET.SubElement(ET.SubElement(material, "pbr"), "metal")
+        ET.SubElement(metal, "metalness").text = "0"
+        ET.SubElement(metal, "roughness")
+    metal.find("roughness").text = "0.18"
+
+
+def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear",
+                wind_enu_m_s=(0, 0, 0), surface_moisture="dry"):
+    if surface_moisture not in ("dry", "wet"):
+        raise ValueError(f"Unknown surface moisture: {surface_moisture}")
     if ground_surface not in GROUND_SURFACES:
         raise ValueError(f"Unknown ground surface: {ground_surface}")
     if lighting not in LIGHTING:
         raise ValueError(f"Unknown lighting: {lighting}")
+    if len(wind_enu_m_s) != 3 or not all(map(isfinite, wind_enu_m_s)):
+        raise ValueError("Wind must contain three finite ENU components")
     x, y = spawn_xy
     tree = ET.parse(ROOT / "sim/pad/observation.sdf")
     world = tree.getroot().find("world")
@@ -60,7 +82,7 @@ def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear")
         </visual>
         """))
     physics = ET.Element("physics", {"name": "physics", "type": "ignored"})
-    ET.SubElement(physics, "max_step_size").text = "0.004"
+    ET.SubElement(physics, "max_step_size").text = str(PHYSICS_STEP_S)
     ET.SubElement(physics, "real_time_factor").text = "1"
     world.insert(0, physics)
     for filename, name in (
@@ -116,6 +138,10 @@ def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear")
     # The marker mesh sits just above the platform's single collision surface.
     marker_visual.find("pose").text = "0 0 0.012 0 0 0"
     surface.find("link").append(marker_visual)
+    if surface_moisture == "wet":
+        wet_material(world.find("model[@name='ground']/link/visual/material"))
+        for material in surface.findall("link/visual/material"):
+            wet_material(material)
     world.append(surface)
 
     fixture = world.find("model[@name='downward_camera']")
@@ -143,6 +169,29 @@ def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear")
       </joint>
     </model>""")
     vehicle.find("link").append(camera)
+    if any(wind_enu_m_s):
+        wind = ET.SubElement(world, "wind")
+        ET.SubElement(wind, "linear_velocity").text = " ".join(
+            str(component) for component in wind_enu_m_s
+        )
+        plugin = ET.SubElement(world, "plugin", {
+            "filename": "gz-sim-wind-effects-system",
+            "name": "gz::sim::systems::WindEffects",
+        })
+        ET.SubElement(plugin, "force_approximation_scaling_factor").text = str(
+            WIND_FORCE_SCALE_S_INV
+        )
+        # The filter gain is dt / time_for_rise. A one-step rise gives
+        # the configured velocity from the first advancing physics step.
+        horizontal = ET.SubElement(plugin, "horizontal")
+        for axis in ("magnitude", "direction"):
+            ET.SubElement(ET.SubElement(horizontal, axis), "time_for_rise").text = str(
+                PHYSICS_STEP_S
+            )
+        vertical = ET.SubElement(plugin, "vertical")
+        ET.SubElement(vertical, "time_for_rise").text = str(PHYSICS_STEP_S)
+        # Gazebo inherits model wind mode on the links in the merged model.
+        ET.SubElement(vehicle, "enable_wind").text = "true"
     world.append(vehicle)
     ET.indent(tree)
     tree.write(path, encoding="utf-8", xml_declaration=True)
@@ -155,8 +204,14 @@ if __name__ == "__main__":
                         metavar=("EAST_M", "NORTH_M"))
     parser.add_argument("--ground-surface", choices=GROUND_SURFACES, default="plain")
     parser.add_argument("--lighting", choices=LIGHTING, default="clear")
+    parser.add_argument("--surface-moisture", choices=("dry", "wet"), default="dry")
+    parser.add_argument("--wind-enu-m-s", type=float, nargs=3, default=(0, 0, 0),
+                        metavar=("EAST", "NORTH", "UP"))
     args = parser.parse_args()
     if not all(map(isfinite, args.spawn_xy)):
         parser.error("--spawn-xy must contain finite coordinates")
+    if not all(map(isfinite, args.wind_enu_m_s)):
+        parser.error("--wind-enu-m-s must contain finite components")
     write_world(args.output, args.spawn_xy, ground_surface=args.ground_surface,
-                lighting=args.lighting)
+                lighting=args.lighting, wind_enu_m_s=args.wind_enu_m_s,
+                surface_moisture=args.surface_moisture)

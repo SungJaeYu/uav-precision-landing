@@ -117,7 +117,9 @@ cp "$flight/acceptance.json" "$limits"
 python3 "$flight/scene.py" "$world" \
     --spawn-xy "${SITL_SPAWN_EAST_M:-0}" "${SITL_SPAWN_NORTH_M:-0}" \
     --ground-surface "${SITL_GROUND_SURFACE:-plain}" \
-    --lighting "${SITL_LIGHTING:-clear}"
+    --surface-moisture "${SITL_SURFACE_MOISTURE:-dry}" \
+    --lighting "${SITL_LIGHTING:-clear}" \
+    --wind-enu-m-s "${SITL_WIND_EAST_M_S:-0}" "${SITL_WIND_NORTH_M_S:-0}" "${SITL_WIND_UP_M_S:-0}"
 g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -I"$project/include" \
     "$project/src/landing.cpp" "$flight/decision.cpp" -o "$work/decision"
 cd "$work"

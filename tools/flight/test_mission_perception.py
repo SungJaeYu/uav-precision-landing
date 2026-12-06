@@ -57,7 +57,9 @@ class MissionPerceptionTest(unittest.TestCase):
                         "--detector", detector]
                 if model:
                     args.extend(["--model", str(model), "--execution-lease-s", "5.0",
-                                 "--decision-timeout-s", "1.0", "--camera-recording", "dense"])
+                                 "--decision-timeout-s", "1.0", "--camera-recording", "dense",
+                                 "--camera-weather", "fog"])
+                camera_weather = "fog" if model else "clear"
                 execution_lease_s, decision_timeout_s = (5.0, 1.0) if model else (0.2, 0.1)
                 latest = {"valid": True}
                 requests = Mock()
@@ -100,7 +102,7 @@ class MissionPerceptionTest(unittest.TestCase):
                     patch.object(PerceptionWorker, "_close"),
                     patch("perception_worker.time", SimpleNamespace(monotonic=lambda: 0.0)),
                     patch.object(mission, "Gazebo", return_value=Mock(
-                        camera_counts=Mock(return_value=(12, 10)))),
+                        camera_counts=Mock(return_value=(12, 10)))) as gazebo,
                     patch.object(mission, "DecisionBridge", return_value=nullcontext()) as bridge,
                     patch.object(mission, "run", side_effect=run) as run_mission,
                 ):
@@ -109,6 +111,9 @@ class MissionPerceptionTest(unittest.TestCase):
                 starts.assert_called_once_with(mission.create_detector, model)
                 bridge.assert_called_once_with(Path("decision").resolve(), timeout=decision_timeout_s)
                 run_mission.assert_called_once()
+                gazebo.assert_called_once_with(camera_weather=camera_weather)
+                weather = json.loads((Path(output) / "camera-weather.json").read_text())
+                self.assertEqual(weather, {"profile": camera_weather, "version": 1})
                 capture = json.loads((Path(output) / "capture.json").read_text())
                 self.assertTrue(capture["complete"])
                 self.assertEqual(capture["camera_recording"], "dense" if model else "sampled")

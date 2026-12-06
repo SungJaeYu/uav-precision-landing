@@ -112,3 +112,36 @@ class FlightSceneTest(unittest.TestCase):
             write_world(None, ground_surface="wood")
         with self.assertRaisesRegex(ValueError, "Unknown lighting"):
             write_world(None, lighting="night")
+
+    def test_explicit_zero_wind_preserves_default_world(self):
+        with TemporaryDirectory() as directory:
+            default = Path(directory) / "default.sdf"
+            zero = Path(directory) / "zero.sdf"
+            write_world(default)
+            write_world(zero, wind_enu_m_s=(0.0, -0.0, 0.0))
+            self.assertEqual(default.read_bytes(), zero.read_bytes())
+
+    def test_wind_cli_couples_signed_enu_velocity_to_merged_vehicle(self):
+        with TemporaryDirectory() as directory:
+            windy = Path(directory) / "windy.sdf"
+            subprocess.run(
+                [sys.executable, str(ROOT / "tools/flight/scene.py"), str(windy),
+                 "--wind-enu-m-s", "4", "0.5", "-3"],
+                check=True, cwd=directory,
+            )
+            world = ET.parse(windy).find("world")
+            self.assertEqual(world.findtext("wind/linear_velocity"), "4.0 0.5 -3.0")
+            plugin = world.find("plugin[@filename='gz-sim-wind-effects-system']")
+            self.assertEqual(plugin.get("name"), "gz::sim::systems::WindEffects")
+            self.assertEqual(plugin.findtext("force_approximation_scaling_factor"), "0.2")
+            for axis in ("horizontal/magnitude", "horizontal/direction", "vertical"):
+                self.assertEqual(plugin.findtext(f"{axis}/time_for_rise"),
+                                 world.findtext("physics/max_step_size"))
+            vehicle = world.find("model[@name='landing_x500']")
+            self.assertEqual(vehicle.findtext("include[@merge='true']/uri"), "model://x500")
+            self.assertEqual(vehicle.findtext("enable_wind"), "true")
+            self.assertEqual(len(world.findall(".//enable_wind")), 1)
+
+    def test_wind_rejects_nonfinite_values(self):
+        with self.assertRaisesRegex(ValueError, "three finite ENU components"):
+            write_world(None, wind_enu_m_s=(0, 0, float("inf")))
