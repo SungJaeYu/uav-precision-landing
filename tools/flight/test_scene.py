@@ -12,9 +12,48 @@ from scene import PAD_COVERS, PAD_X, PAD_Y, ROOT, write_world
 GROUND_LINK = "world/model[@name='ground']/link"
 GROUND_VISUAL = f"{GROUND_LINK}/visual[@name='ground']"
 PAD_LINK = "world/model[@name='evaluation_pad']/link"
+PAD_PATH = "world/model[@name='evaluation_pad']"
 
 
 class FlightSceneTest(unittest.TestCase):
+    def test_moving_pad_preserves_marker_and_contact_face(self):
+        with TemporaryDirectory() as directory:
+            stationary = Path(directory) / "stationary.sdf"
+            zero = Path(directory) / "zero.sdf"
+            moving = Path(directory) / "moving.sdf"
+            write_world(stationary)
+            write_world(zero, pad_speed_m_s=0)
+            self.assertEqual(stationary.read_bytes(), zero.read_bytes())
+            subprocess.run(
+                [sys.executable, str(ROOT / "tools/flight/scene.py"), str(moving),
+                 "--pad-speed-m-s", "0.15"],
+                check=True, cwd=directory,
+            )
+            fixed_pad = ET.parse(stationary).find(PAD_PATH)
+            moving_pad = ET.parse(moving).find(PAD_PATH)
+            self.assertEqual(fixed_pad.findtext("static"), "true")
+            self.assertEqual(moving_pad.findtext("static"), "false")
+            self.assertEqual(moving_pad.findtext("joint/parent"), "world")
+            self.assertEqual(moving_pad.findtext("joint/child"), "platform")
+            self.assertEqual(moving_pad.findtext("joint/axis/xyz"), "1 0 0")
+            self.assertEqual(moving_pad.findtext("plugin/joint_name"),
+                             moving_pad.find("joint").get("name"))
+            self.assertEqual(moving_pad.findtext("plugin/initial_velocity"), "0.15")
+            for child in ("pose", "link/visual[@name='marker']", "link/sensor"):
+                self.assertEqual(ET.tostring(moving_pad.find(child)),
+                                 ET.tostring(fixed_pad.find(child)))
+            origin_z = float(moving_pad.findtext("pose").split()[2])
+            collision_z = float(moving_pad.findtext("link/collision/pose").split()[2])
+            thickness = float(moving_pad.findtext("link/collision/geometry/box/size").split()[2])
+            self.assertAlmostEqual(origin_z + collision_z + thickness / 2, 0.020)
+            self.assertGreater(origin_z + collision_z - thickness / 2, 0)
+
+    def test_pad_speed_rejects_negative_or_nonfinite_values(self):
+        for bad_speed in (-0.1, float("nan"), float("inf")):
+            with self.subTest(bad_speed=bad_speed):
+                with self.assertRaisesRegex(ValueError, "Pad speed must be finite and nonnegative"):
+                    write_world(None, pad_speed_m_s=bad_speed)
+
     def test_plain_default_preserves_original_ground(self):
         with TemporaryDirectory() as directory:
             default = Path(directory) / "default.sdf"

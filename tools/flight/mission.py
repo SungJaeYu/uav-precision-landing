@@ -2,7 +2,7 @@
 
 import argparse
 from collections import deque
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 import json
 from math import hypot, isfinite
@@ -34,7 +34,8 @@ from handoff import (
     TakeoffSettle, retry_land_due,
 )
 from perception_worker import PerceptionWorker, create_detector
-from scene import CAMERA_TOPIC, PAD_CONTACT_TOPIC, ROOT, VEHICLE, WORLD
+from pad_selection import PadSelection
+from scene import CAMERA_TOPIC, PAD_CONTACT_TOPIC, PAD_MODEL, ROOT, VEHICLE, WORLD
 from vehicle import Vehicle
 from watchdog import (
     AIRBORNE_STATE_LIFETIME_S, DEFAULT_DECISION_TIMEOUT_S, DEFAULT_EXECUTION_LEASE_S,
@@ -66,6 +67,7 @@ NO_APPROACH_OFFSET = (0.0, 0.0)
 WEATHER_POSE_MAX_SKEW_NS = 50_000_000
 WEATHER_POSE_HISTORY_NS = 200_000_000
 WEATHER_POSE_HISTORY_CAPACITY = 256
+PAD_SURFACE_COLLISION = f"{PAD_MODEL}::platform::surface"
 
 
 def stamp_ns(stamp):
@@ -73,7 +75,8 @@ def stamp_ns(stamp):
 
 
 class Gazebo:
-    def __init__(self, camera_weather="clear", camera_config=None, *, camera_vibration="off"):
+    def __init__(self, camera_weather="clear", camera_config=None, *, camera_vibration="off",
+                 record_pad_truth=False):
         self.node = Node()
         self.lock = Lock()
         self.camera_weather = camera_weather
@@ -103,6 +106,8 @@ class Gazebo:
         self.image_epoch = 0
         self.truth = deque(maxlen=500)
         self.last_truth_ns = -1
+        self.pad_truth = deque(maxlen=500) if record_pad_truth else None
+        self.last_pad_truth_ns = -1
         self.contacts = deque(maxlen=500)
         self.last_contact_ns = -1
         self.reset = False
@@ -160,10 +165,17 @@ class Gazebo:
                    and 0 <= self.clock_ns - captured_ns < OBSERVATION_LIFETIME_NS)
 
     def on_poses(self, message):
+        stamp = stamp_ns(message.header.stamp)
         for pose in message.pose:
+            if self.pad_truth is not None and pose.name == PAD_MODEL:
+                with self.lock:
+                    if stamp > self.last_pad_truth_ns:
+                        self.capture_gap |= len(self.pad_truth) == self.pad_truth.maxlen
+                        self.last_pad_truth_ns = stamp
+                        position = pose.position
+                        self.pad_truth.append((stamp, position.x, position.y, position.z))
             if pose.name != VEHICLE:
                 continue
-            stamp = stamp_ns(message.header.stamp)
             with self.lock:
                 if stamp > self.last_truth_ns:
                     self.capture_gap |= len(self.truth) == self.truth.maxlen
@@ -180,13 +192,27 @@ class Gazebo:
                         keep_since = stamp - WEATHER_POSE_HISTORY_NS
                         while self._weather_poses[0][0] < keep_since:
                             self._weather_poses.popleft()
-            break
+            if self.pad_truth is None:
+                break
+
+    def drain_pad_truth(self):
+        with self.lock:
+            records = list(self.pad_truth)
+            self.pad_truth.clear()
+            return records
 
     def on_contact(self, message):
         for contact in message.contact:
             first, second = contact.collision1, contact.collision2
             vehicles_known = first.name and second.name
-            if vehicles_known and not any(VEHICLE in collision.name for collision in (first, second)):
+            if self.pad_truth is not None:
+                pad_collision, aircraft_collision = first.name, second.name
+                if aircraft_collision == PAD_SURFACE_COLLISION:
+                    pad_collision, aircraft_collision = aircraft_collision, pad_collision
+                if (pad_collision != PAD_SURFACE_COLLISION
+                        or not aircraft_collision.startswith(f"{VEHICLE}::")):
+                    continue
+            elif vehicles_known and not any(VEHICLE in collision.name for collision in (first, second)):
                 continue
             stamp = stamp_ns(contact.header.stamp) or stamp_ns(message.header.stamp)
             with self.lock:
@@ -312,9 +338,13 @@ class Gazebo:
 
 class Evidence:
     def __init__(self, sink, truth, events, decisions, contacts, frames, safety, timing, lease, out,
-                 camera_weather="clear", camera_vibration="off"):
+                 camera_weather="clear", camera_vibration="off", *, pad_truth=None):
         self.sink = sink
         self.truth = sink.csv(truth)
+        self.pad_truth = None
+        if pad_truth is not None:
+            self.pad_truth = sink.csv(pad_truth)
+            self.pad_truth.writerow(["sim_time_s", "x_m", "y_m", "z_m"])
         self.events = sink.csv(events)
         self.decisions = sink.csv(decisions)
         self.contacts = sink.csv(contacts)
@@ -353,7 +383,7 @@ class Evidence:
             self.events.writerow([self.clock_ns / NANOSECONDS, source, event, value])
 
 
-    def camera(self, image, attitude, phase, valid=False):
+    def camera(self, image, attitude, phase, valid=False, *, selection_decided=False):
         frame, _, message = image
         # The simulation capture stamp identifies an image even if the
         # mailbox assigns it another frame ID after a camera epoch restart.
@@ -366,7 +396,7 @@ class Evidence:
                       or captured_ns <= self.last_attempted_capture_ns):
             return
         save_periodic = captured_ns - self.last_attempted_capture_ns >= NANOSECONDS // 3
-        save_first_valid = valid and not self.saved_first_valid
+        save_first_valid = (valid or selection_decided) and not self.saved_first_valid
         if not dense and not save_periodic and not save_first_valid:
             return
         self.last_attempted_capture_ns = captured_ns
@@ -374,7 +404,7 @@ class Evidence:
             "first-valid.png" if save_first_valid else f"{frame.frame_id:07d}{self.camera_suffix}"
         )
         saved = self.sink.submit(self._write_camera, message, path, frame, attitude, phase,
-                                 camera=True)
+                                 camera=True, required=selection_decided)
         self.saved_first_valid |= save_first_valid and saved
 
     def _write_camera(self, message, path, frame, attitude, phase):
@@ -465,7 +495,8 @@ def departure_targets(position, takeoff_height_m, approach_offset_ne_m):
 
 
 def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blackout_s, injected_fault,
-        *, approach_offset_ne_m=NO_APPROACH_OFFSET, takeoff_height_m=DEFAULT_TAKEOFF_HEIGHT_M):
+        *, approach_offset_ne_m=NO_APPROACH_OFFSET, takeoff_height_m=DEFAULT_TAKEOFF_HEIGHT_M,
+        record_pad_truth=False, select_pad_pixel=None):
     gazebo.on_observation_change = watchdog.clock_updated
     wall_started = time.monotonic()
     started_ns = None
@@ -474,6 +505,11 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
     last_stream_request = last_mission_command = float("-inf")
     arm_requested = False
     phase = "prepare"
+    selection = PadSelection(select_pad_pixel) if select_pad_pixel is not None else None
+    if selection is not None:
+        evidence.event("controller", "pad_selection", json.dumps({
+            "outcome": "pending", "pixel": selection.pixel,
+        }))
     frame_order = FrameOrder(run_id=1)
     alignment = DistinctAlignment()
     alignment_valid_until = float("-inf")
@@ -504,6 +540,7 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
     while time.monotonic() - wall_started < 180:
         tick = time.monotonic()
         evidence.timing.start("snapshot", tick, tick)
+        pad_truth = gazebo.drain_pad_truth() if record_pad_truth else ()
         now_ns, image, truth, contacts, reset, capture_gap = gazebo.snapshot()
         evidence.timing.begin(tick, now_ns / NANOSECONDS, phase)
         evidence.timing.mark("snapshot", tick)
@@ -522,6 +559,10 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
             evidence.truth.writerows([
                 (stamp / NANOSECONDS, *pose) for stamp, *pose in truth
             ])
+            if record_pad_truth:
+                evidence.pad_truth.writerows([
+                    (stamp / NANOSECONDS, *pose) for stamp, *pose in pad_truth
+                ])
         log_expirations(watchdog, evidence)
         evidence.timing.mark("evidence_queue", queue_started)
         with evidence.timing.measure("telemetry"):
@@ -662,6 +703,9 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
             ):
                 was_airborne = True
                 phase = "approach" if approach is not None else "guidance"
+                if selection is not None and phase == "guidance":
+                    with gazebo.lock:
+                        approach_arrival_ns = max(now_ns, gazebo.clock_ns)
                 evidence.event("controller", "phase", phase)
         elif phase == "approach":
             arrived = transfer_arrived(position, approach)
@@ -757,7 +801,29 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
                         rejection = "perception_worker_pending"
                     else:
                         new_observation = True
-                        evidence.camera(image, vehicle.attitude, phase, valid=last_observation["valid"])
+                        selection_decided = False
+                        record_valid = selection is None and last_observation["valid"]
+                        if selection is not None and last_observation["valid"]:
+                            frame = image[0]
+                            with gazebo.observation_current(frame.captured_ns, frame.epoch) as fresh:
+                                checked_at = time.monotonic()
+                                selection_fresh = (
+                                    fresh
+                                    and checked_at < received + OBSERVATION_LIFETIME_NS / NANOSECONDS
+                                    and checked_at < attitude_received + ATTITUDE_LIFETIME_S
+                                )
+                                if selection_fresh:
+                                    first_selection = selection.result is None
+                                    last_observation = selection.filter(last_observation)
+                            if not selection_fresh:
+                                last_observation = None
+                                rejection = "expired_before_pad_selection"
+                            elif first_selection:
+                                selection_decided = True
+                                evidence.event("controller", "pad_selection",
+                                               json.dumps(selection.result))
+                        evidence.camera(image, vehicle.attitude, phase, valid=record_valid,
+                                        selection_decided=selection_decided)
                 elif rejection != "reused_image":
                     last_observation = None
                     evidence.event("watchdog", "image_rejected", rejection)
@@ -989,6 +1055,10 @@ def main():
                         help="transform simulated RGB before perception and evidence capture")
     parser.add_argument("--camera-vibration", choices=CAMERA_VIBRATION_PROFILES, default="off",
                         help="apply illustrative mount motion and exposure blur to simulated RGB")
+    parser.add_argument("--record-pad-truth", action="store_true",
+                        help="record Gazebo pad pose for evaluation and require named aircraft contacts")
+    parser.add_argument("--select-pad-pixel", type=float, nargs=2, metavar=("U", "V"),
+                        help="script a one-time click in the first valid post-takeoff marker frame")
     parser.add_argument("--execution-lease-s", type=float, default=DEFAULT_EXECUTION_LEASE_S,
                         help="maximum time between velocity intent publications")
     parser.add_argument("--decision-timeout-s", type=float, default=DEFAULT_DECISION_TIMEOUT_S,
@@ -1021,11 +1091,17 @@ def main():
     if args.blackout_s and args.inject_fault:
         parser.error("test camera blackout and abort faults in separate trials")
     config = json.loads((ROOT / "sim/pad/camera.json").read_text())
+    if args.select_pad_pixel is not None and (
+        args.detector != "classical"
+        or not all(0 <= pixel < size for pixel, size in
+                   zip(args.select_pad_pixel, config["image_size"]))
+    ):
+        parser.error("--select-pad-pixel requires classical detection and a pixel inside the image")
     limits = json.loads((Path(__file__).parent / "acceptance.json").read_text())
     args.out.mkdir(parents=True, exist_ok=True)
     cv2.setNumThreads(1)
     gazebo = Gazebo(camera_weather=args.camera_weather, camera_config=config,
-                    camera_vibration=args.camera_vibration)
+                    camera_vibration=args.camera_vibration, record_pad_truth=args.record_pad_truth)
     observer_context = PerceptionWorker(create_detector, config, args.model)
     vehicle = Vehicle()
     bridge_context = DecisionBridge(args.decision.resolve(), timeout=args.decision_timeout_s)
@@ -1037,11 +1113,13 @@ def main():
             args.out / "frames.csv").open("x") as frames, (
             args.out / "safety.csv").open("x") as safety, (
             args.out / "control-timing.csv").open("x") as timing, (
-            args.out / "lease-timing.csv").open("x") as lease, EvidenceWriter(
+            args.out / "lease-timing.csv").open("x") as lease, (
+            (args.out / "pad_truth.csv").open("x") if args.record_pad_truth else nullcontext()
+    ) as pad_truth, EvidenceWriter(
                 args.out, camera_recording=args.camera_recording) as sink:
         evidence = Evidence(sink, truth, events, decisions, contacts, frames, safety, timing,
                             lease, args.out, camera_weather=args.camera_weather,
-                            camera_vibration=args.camera_vibration)
+                            camera_vibration=args.camera_vibration, pad_truth=pad_truth)
         with (args.out / "camera-weather.json").open("x") as weather:
             json.dump(gazebo.weather_metadata(), weather, indent=2)
             weather.write("\n")
@@ -1061,7 +1139,8 @@ def main():
                     raise RuntimeError("initial perception worker did not start")
                 run(gazebo, vehicle, observer, bridge, watchdog, evidence,
                     limits["timeout_s"] + 1.0, args.blackout_s, args.inject_fault,
-                    approach_offset_ne_m=(north, east), takeoff_height_m=args.takeoff_height_m)
+                    approach_offset_ne_m=(north, east), takeoff_height_m=args.takeoff_height_m,
+                    record_pad_truth=args.record_pad_truth, select_pad_pixel=args.select_pad_pixel)
             except Exception:
                 if (vehicle.armed and vehicle.mode == "OFFBOARD"
                         and evidence.states.get(("controller", "phase")) != "passive_stream_loss"):

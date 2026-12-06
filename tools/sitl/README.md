@@ -19,6 +19,47 @@ The project mount supplies the marker, scene, mission code, and acceptance
 limits. The simulator and companion communicate within the container, with
 MAVLink on the container's loopback and no published ports.
 
+### Select a pad moving at constant speed
+
+Run from the repository root after building the image and creating the network
+above. This example uses the classical detector, clear light, the field surface
+and a straight eastward slide at 0.02 m/s from the start of simulation. Use a
+fresh trial name each time. Set the image tag to your local build.
+
+```sh
+docker run --rm --init --platform linux/arm64 --network uav-landing-sitl \
+  -e SITL_PAD_SPEED_M_S=0.02 -e SITL_GAZEBO_SEED=42 -e SITL_GROUND_SURFACE=field \
+  -e LP_NUM_THREADS=2 -e SITL_MISSION_WALL_TIMEOUT_S=900 \
+  --mount "type=bind,src=$PWD,dst=/project,readonly" \
+  --mount "type=bind,src=$PWD/build/sitl-evidence,dst=/evidence" \
+  uav-landing-sitl moving-east-01 --detector classical --camera-recording dense \
+  --select-pad-pixel 229 75
+```
+
+`--select-pad-pixel U V` supplies one scripted click in the 640 × 480 detector
+image, measured right and down from its top left. The mission checks that click
+on the first fresh airborne guidance frame containing the designated marker.
+A miss holds the vehicle even if the pad later passes under that pixel. A hit
+binds the decoded marker ID for the rest of visual guidance. This scene contains
+one pad, marked with ID 7. PX4 handles the final descent after the visual
+handoff. Camera pose at selection can vary between runs. Inspect the deciding
+frame in `camera/first-valid.png` and its pixel, corners, timestamp and outcome
+in the `pad_selection` event in `events.csv`.
+
+The contact sensor identifies the vehicle and the pad surface. `pad_truth.csv`
+records the pad's measured world position for independent scoring. The scorer
+checks each measured displacement before impact against the configured eastward
+velocity (10% tolerance). A moving trial needs a verified single marker
+selection as well as a passing physical landing. A confirmed touchdown with no
+selection evidence is reported as inconclusive for the full trial. The scorer
+uses the pad center at the contact timestamp and reports the precontact
+horizontal and vertical speeds relative to the pad. The horizontal speed is
+reported for inspection. Footprint, vertical speed, PX4 landing confirmation
+and the 75 s simulation deadline use the existing landing criteria. Omit
+`SITL_PAD_SPEED_M_S` or set it to zero to generate the stationary scene.
+
+### Camera observations and fault injection
+
 The mission checks that capture timestamps strictly increase within each
 camera epoch before running detection. An accepted frame advances this check
 even when detection fails. Descent starts or resumes after two distinct,

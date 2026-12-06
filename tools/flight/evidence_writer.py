@@ -33,20 +33,24 @@ class EvidenceWriter:
         self.streams.append(stream)
         return QueuedCsv(self, csv.writer(stream))
 
-    def submit(self, write, *args, camera=False):
+    def submit(self, write, *args, camera=False, required=False):
         if self.error is not None:
             raise RuntimeError(self.error)
-        if camera and not self.camera_slots.acquire(blocking=False):
+        # A one-time selection frame shares the evidence queue and camera metrics
+        # but must survive saturation of the periodic camera slots.
+        camera_slot = camera and self.camera_slots.acquire(blocking=False)
+        if camera and not camera_slot and not required:
             self.camera_dropped += 1
             return False
         try:
-            self.jobs.put_nowait((write, args, camera))
+            self.jobs.put_nowait((write, args, camera, camera_slot))
             if camera:
                 self.camera_admitted += 1
             return True
         except Full:
-            if camera:
+            if camera_slot:
                 self.camera_slots.release()
+            if camera and not required:
                 self.camera_dropped += 1
                 return False
             self.error = "critical evidence queue overflow"
@@ -55,7 +59,7 @@ class EvidenceWriter:
     def _write(self):
         while not self.stopping.is_set() or not self.jobs.empty():
             try:
-                write, args, camera = self.jobs.get(timeout=0.05)
+                write, args, camera, camera_slot = self.jobs.get(timeout=0.05)
             except Empty:
                 continue
             try:
@@ -66,7 +70,7 @@ class EvidenceWriter:
                 if self.error is None:
                     self.error = f"evidence write failed: {error}"
             finally:
-                if camera:
+                if camera_slot:
                     self.camera_slots.release()
         try:
             for stream in self.streams:

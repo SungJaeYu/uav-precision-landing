@@ -113,15 +113,24 @@ export PATH="$px4/bin:$PATH"
 
 world=$out/landing_flight.sdf
 limits=$out/acceptance.json
+pad_speed=${SITL_PAD_SPEED_M_S:-0}
 cp "$flight/acceptance.json" "$limits"
 python3 "$flight/scene.py" "$world" \
     --spawn-xy "${SITL_SPAWN_EAST_M:-0}" "${SITL_SPAWN_NORTH_M:-0}" \
     --ground-surface "${SITL_GROUND_SURFACE:-plain}" \
     --surface-moisture "${SITL_SURFACE_MOISTURE:-dry}" \
     --pad-cover "${SITL_PAD_COVER:-none}" \
+    --pad-speed-m-s "$pad_speed" \
     --site-layout "${SITL_SITE_LAYOUT:-none}" \
     --lighting "${SITL_LIGHTING:-clear}" \
     --wind-enu-m-s "${SITL_WIND_EAST_M_S:-0}" "${SITL_WIND_NORTH_M_S:-0}" "${SITL_WIND_UP_M_S:-0}"
+pad_capture=()
+pad_evaluation=()
+# scene.py validates the finite, nonnegative speed before either process starts.
+if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > 0 else 1)' "$pad_speed"; then
+    pad_capture=(--record-pad-truth)
+    pad_evaluation=(--pad-truth "$out/pad_truth.csv" --pad-speed-m-s "$pad_speed")
+fi
 g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -I"$project/include" \
     "$project/src/landing.cpp" "$flight/decision.cpp" -o "$work/decision"
 cd "$work"
@@ -171,6 +180,7 @@ px4_pid=$!
 
 exec_on_cpus "${SITL_COMPANION_CPUS:-}" timeout --kill-after=5s "${mission_wall_timeout_s}s" \
     python3 "$flight/mission.py" \
+    "${pad_capture[@]}" \
     --execution-lease-s 5.0 --decision-timeout-s 1.0 "$@" --out "$out" --decision "$work/decision" \
     >"$out/mission.log" 2>&1 &
 mission_pid=$!
@@ -188,6 +198,7 @@ fi
 phase=evaluation
 evaluation_status=0
 python3 "$project/tools/evaluate_landing.py" --truth "$out/truth.csv" \
+    "${pad_evaluation[@]}" \
     --events "$out/events.csv" --contacts "$out/contacts.csv" \
     --capture "$out/capture.json" \
     --config "$limits" \

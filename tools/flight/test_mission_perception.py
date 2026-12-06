@@ -56,10 +56,12 @@ class MissionPerceptionTest(unittest.TestCase):
             ):
                 args = ["mission", "--out", output, "--decision", "decision",
                         "--detector", detector]
+                record_pad_truth = model is not None
                 if model:
                     args.extend(["--model", str(model), "--execution-lease-s", "5.0",
                                  "--decision-timeout-s", "1.0", "--camera-recording", "dense",
-                                 "--camera-weather", "snow", "--camera-vibration", "micro"])
+                                 "--camera-weather", "snow", "--camera-vibration", "micro",
+                                 "--record-pad-truth"])
                 camera_weather = "snow" if model else "clear"
                 camera_vibration = "micro" if model else "off"
                 execution_lease_s, decision_timeout_s = (5.0, 1.0) if model else (0.2, 0.1)
@@ -81,6 +83,7 @@ class MissionPerceptionTest(unittest.TestCase):
                 def run(_gazebo, _vehicle, observer, _bridge, watchdog, *_, **options):
                     self.assertEqual(options["approach_offset_ne_m"], (0, 0))
                     self.assertEqual(options["takeoff_height_m"], 2.8)
+                    self.assertEqual(options["record_pad_truth"], record_pad_truth)
                     self.assertEqual(watchdog.lease_s, execution_lease_s)
                     pixels = bytes(640 * 480 * 3)
                     message = SimpleNamespace(width=640, height=480, step=1920, data=pixels)
@@ -121,7 +124,8 @@ class MissionPerceptionTest(unittest.TestCase):
                 run_mission.assert_called_once()
                 config = json.loads((mission.ROOT / "sim/pad/camera.json").read_text())
                 gazebo.assert_called_once_with(camera_weather=camera_weather, camera_config=config,
-                                               camera_vibration=camera_vibration)
+                                               camera_vibration=camera_vibration,
+                                               record_pad_truth=record_pad_truth)
                 weather = json.loads((Path(output) / "camera-weather.json").read_text())
                 self.assertEqual(weather["profile"], camera_weather)
                 self.assertEqual(weather["version"], mission.CAMERA_WEATHER_VERSION)
@@ -136,14 +140,19 @@ class MissionPerceptionTest(unittest.TestCase):
                 self.assertEqual(capture["camera_recording"], "dense" if model else "sampled")
                 self.assertEqual(capture["camera_callback_advances"], 12)
                 self.assertEqual(capture["camera_snapshot_frames"], 10)
+                pad_truth = Path(output) / "pad_truth.csv"
+                if record_pad_truth:
+                    self.assertEqual(pad_truth.read_text(), "sim_time_s,x_m,y_m,z_m\n")
+                else:
+                    self.assertFalse(pad_truth.exists())
 
 
 class MissionTruthRecordingTest(unittest.TestCase):
-    def test_model_pose_quaternion_is_written_to_truth_csv(self):
+    def test_vehicle_and_pad_poses_are_written_to_separate_truth_csvs(self):
         with load_mission() as mission, TemporaryDirectory() as output:
             directory = Path(output)
             with patch.object(mission, "Node"):
-                gazebo = mission.Gazebo()
+                gazebo = mission.Gazebo(record_pad_truth=True)
             stamp = SimpleNamespace(sec=2, nsec=250_000_000)
             gazebo.on_clock(SimpleNamespace(sim=stamp))
             gazebo.on_poses(SimpleNamespace(header=SimpleNamespace(stamp=stamp), pose=[
@@ -151,6 +160,14 @@ class MissionTruthRecordingTest(unittest.TestCase):
                     name=mission.VEHICLE,
                     position=SimpleNamespace(x=1.0, y=-2.0, z=3.0),
                     orientation=SimpleNamespace(x=0.1, y=-0.2, z=0.3, w=-0.9273618495495703),
+                ),
+                SimpleNamespace(
+                    name=mission.PAD_MODEL, position=SimpleNamespace(x=4.0, y=5.0, z=0.009),
+                ),
+            ]))
+            gazebo.on_poses(SimpleNamespace(header=SimpleNamespace(stamp=stamp), pose=[
+                SimpleNamespace(
+                    name=mission.PAD_MODEL, position=SimpleNamespace(x=6.0, y=5.0, z=0.009),
                 ),
             ]))
             vehicle = SimpleNamespace(landed=None, received={}, poll=lambda *_: False)
@@ -160,11 +177,16 @@ class MissionTruthRecordingTest(unittest.TestCase):
                 gazebo.on_clock(SimpleNamespace(sim=SimpleNamespace(sec=3, nsec=0)))
 
             truth_path = directory / "truth.csv"
-            with truth_path.open("w", newline="") as truth, mission.EvidenceWriter(directory) as sink:
-                evidence = mission.Evidence(sink, truth, *(StringIO() for _ in range(7)), directory)
+            pad_truth_path = directory / "pad_truth.csv"
+            with (truth_path.open("w", newline="") as truth,
+                  pad_truth_path.open("w", newline="") as pad_truth,
+                  mission.EvidenceWriter(directory) as sink):
+                evidence = mission.Evidence(sink, truth, *(StringIO() for _ in range(7)), directory,
+                                            pad_truth=pad_truth)
                 with patch.object(mission.time, "sleep", advance_clock):
                     with self.assertRaisesRegex(RuntimeError, "simulation deadline in prepare"):
-                        mission.run(gazebo, vehicle, None, None, watchdog, evidence, 0.5, 0, None)
+                        mission.run(gazebo, vehicle, None, None, watchdog, evidence, 0.5, 0, None,
+                                    record_pad_truth=True)
 
             with truth_path.open(newline="") as truth:
                 rows = list(csv.DictReader(truth))
@@ -172,6 +194,36 @@ class MissionTruthRecordingTest(unittest.TestCase):
                 "sim_time_s": "2.25", "x_m": "1.0", "y_m": "-2.0", "z_m": "3.0",
                 "qx": "0.1", "qy": "-0.2", "qz": "0.3", "qw": "-0.9273618495495703",
             }])
+            with pad_truth_path.open(newline="") as pad_truth:
+                self.assertEqual(list(csv.DictReader(pad_truth)), [{
+                    "sim_time_s": "2.25", "x_m": "4.0", "y_m": "5.0", "z_m": "0.009",
+                }])
+
+    def test_moving_pad_contacts_require_named_aircraft_and_pad_collisions(self):
+        with load_mission() as mission, patch.object(mission, "Node"):
+            gazebo = mission.Gazebo(record_pad_truth=True)
+            header = SimpleNamespace(stamp=SimpleNamespace(sec=2, nsec=0))
+            pad = f"{mission.PAD_MODEL}::platform::surface"
+            aircraft = f"{mission.VEHICLE}::base_link::leg"
+
+            def contact(first, second):
+                return SimpleNamespace(
+                    header=header, collision1=SimpleNamespace(name=first, id=1),
+                    collision2=SimpleNamespace(name=second, id=2),
+                )
+
+            gazebo.on_contact(SimpleNamespace(header=header, contact=[
+                contact(pad, "ground::link::surface"),
+                contact(pad, ""),
+                contact(pad, f"mock_{aircraft}"),
+                contact(f"{mission.PAD_MODEL}::platform::decor", aircraft),
+                contact(aircraft, pad),
+                contact(pad, aircraft),
+            ]))
+            self.assertEqual(list(gazebo.contacts), [
+                (2_000_000_000, aircraft, 1, pad, 2, "collision_name"),
+                (2_000_000_000, pad, 1, aircraft, 2, "collision_name"),
+            ])
 
 
 class MissionCameraRecordingTest(unittest.TestCase):
@@ -207,6 +259,30 @@ class MissionCameraRecordingTest(unittest.TestCase):
         self.check_recording("sampled", [True, True, True], [
             (1, "0000001.jpg"), (1, "first-valid.png"), (4, "0000004.jpg"),
         ])
+
+    def test_sampled_selection_frame_is_saved_even_when_camera_slots_are_busy(self):
+        with load_mission() as mission, TemporaryDirectory() as output:
+            sink = mission.EvidenceWriter(Path(output))
+            evidence = mission.Evidence(sink, *(StringIO() for _ in range(8)), Path(output))
+            attitude = (0.0, 0.1, 0.2)
+            with patch.object(evidence, "_write_camera") as write:
+                for frame_id in (1, 2):
+                    frame = SimpleNamespace(frame_id=frame_id, captured_ns=frame_id * 400_000_000)
+                    evidence.camera((frame, 0.0, None), attitude, "guidance")
+                deciding_frame = SimpleNamespace(frame_id=3, captured_ns=850_000_000)
+                evidence.camera((deciding_frame, 0.0, None), attitude, "guidance",
+                                selection_decided=True)
+                with sink:
+                    pass
+
+            self.assertEqual([(call.args[2].frame_id, call.args[1].name)
+                              for call in write.call_args_list], [
+                (1, "0000001.jpg"), (2, "0000002.jpg"), (3, "first-valid.png"),
+            ])
+            self.assertEqual(sink.camera_eligible_frames, 3)
+            self.assertEqual(sink.camera_admitted, 3)
+            self.assertEqual(sink.camera_saved, 3)
+            self.assertEqual(sink.camera_dropped, 0)
 
     def check_recording(self, mode, admissions, expected_paths):
         with load_mission() as mission, TemporaryDirectory() as output:

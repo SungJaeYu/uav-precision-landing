@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WORLD = "landing_flight"
 CAMERA_TOPIC = "/landing_flight/camera"
 VEHICLE = "landing_x500"
+PAD_MODEL = "evaluation_pad"
 PAD_X = 0.48
 PAD_Y = 0.32
 FIELD_ALBEDOS = {
@@ -28,7 +29,7 @@ PAD_COVERS = ("none", *PAD_COVER_ROUGHNESS)
 PHYSICS_STEP_S = 0.004
 WIND_FORCE_SCALE_S_INV = 0.2
 PAD_CONTACT_TOPIC = (
-    f"/world/{WORLD}/model/evaluation_pad/link/platform/sensor/platform_contact/contact"
+    f"/world/{WORLD}/model/{PAD_MODEL}/link/platform/sensor/platform_contact/contact"
 )
 
 
@@ -50,7 +51,7 @@ def wet_material(material):
 def pad_cover_visual(pad_cover):
     roughness = PAD_COVER_ROUGHNESS[pad_cover]
     # A top-face visual sits 2 mm above the marker mesh. It shares the
-    # platform's static frame and adds no collision or contact geometry.
+    # platform's frame and adds no collision or contact geometry.
     return ET.fromstring(f"""
     <visual name="pad_cover">
       <pose>0 0 0.014 0 0 0</pose>
@@ -75,7 +76,9 @@ def pad_cover_visual(pad_cover):
 
 def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear",
                 wind_enu_m_s=(0, 0, 0), surface_moisture="dry", pad_cover="none",
-                site_layout="none"):
+                site_layout="none", pad_speed_m_s=0):
+    if not isfinite(pad_speed_m_s) or pad_speed_m_s < 0:
+        raise ValueError("Pad speed must be finite and nonnegative")
     if site_layout not in SITE_LAYOUTS:
         raise ValueError(f"Unknown site layout: {site_layout}")
     if pad_cover not in PAD_COVERS:
@@ -164,7 +167,7 @@ def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear",
     world.remove(world.find("include"))
 
     surface = ET.fromstring(f"""
-    <model name="evaluation_pad">
+    <model name="{PAD_MODEL}">
       <static>true</static>
       <pose>{PAD_X} {PAD_Y} 0.009 0 0 0</pose>
       <link name="platform">
@@ -193,6 +196,27 @@ def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear",
             wet_material(material)
     if pad_cover != "none":
         surface.find("link").append(pad_cover_visual(pad_cover))
+    if pad_speed_m_s > 0:
+        surface.find("static").text = "false"
+        collision = surface.find("link/collision")
+        # Keep the landing face at z=0.020 m while giving the underside
+        # clearance above the ground plane throughout the slide.
+        ET.SubElement(collision, "pose").text = "0 0 0.002 0 0 0"
+        collision.find("geometry/box/size").text = "1.1 1.1 0.018"
+        surface.append(ET.fromstring("""
+        <joint name="east_slide" type="prismatic">
+          <parent>world</parent>
+          <child>platform</child>
+          <axis><xyz>1 0 0</xyz></axis>
+        </joint>
+        """))
+        surface.append(ET.fromstring(f"""
+        <plugin filename="gz-sim-joint-controller-system"
+                name="gz::sim::systems::JointController">
+          <joint_name>east_slide</joint_name>
+          <initial_velocity>{pad_speed_m_s}</initial_velocity>
+        </plugin>
+        """))
     world.append(surface)
     if site_layout == "test-yard":
         site = ET.SubElement(world, "include")
@@ -261,6 +285,8 @@ if __name__ == "__main__":
     parser.add_argument("--surface-moisture", choices=("dry", "wet"), default="dry")
     parser.add_argument("--pad-cover", choices=PAD_COVERS, default="none")
     parser.add_argument("--site-layout", choices=SITE_LAYOUTS, default="none")
+    parser.add_argument("--pad-speed-m-s", type=float, default=0,
+                        help="eastbound pad speed in m/s (default: stationary)")
     parser.add_argument("--wind-enu-m-s", type=float, nargs=3, default=(0, 0, 0),
                         metavar=("EAST", "NORTH", "UP"))
     args = parser.parse_args()
@@ -268,7 +294,9 @@ if __name__ == "__main__":
         parser.error("--spawn-xy must contain finite coordinates")
     if not all(map(isfinite, args.wind_enu_m_s)):
         parser.error("--wind-enu-m-s must contain finite components")
+    if not isfinite(args.pad_speed_m_s) or args.pad_speed_m_s < 0:
+        parser.error("--pad-speed-m-s must be finite and nonnegative")
     write_world(args.output, args.spawn_xy, ground_surface=args.ground_surface,
                 lighting=args.lighting, wind_enu_m_s=args.wind_enu_m_s,
                 surface_moisture=args.surface_moisture, pad_cover=args.pad_cover,
-                site_layout=args.site_layout)
+                site_layout=args.site_layout, pad_speed_m_s=args.pad_speed_m_s)
