@@ -1,5 +1,16 @@
-# UAV Precision Landing
+# UAV Landing Site Assessment
 
-Vision-guided UAV landing with a C++ companion application, PX4 simulation, and reproducible perception and latency evaluation.
+드론 개발사가 자체 기체에 통합할 수 있는 표식 없는 착륙 지점 평가 모듈을 만드는 프로젝트입니다.
 
-카메라로 지정 착륙 패드를 관측하고 상대 위치를 추정해 접근·정렬·하강을 판단하는 프로젝트입니다. 관측이 오래되거나 인식이 끊기면 하강을 보류·중단하도록 설계하고, 인식 품질과 처리 지연이 착륙 결과에 미치는 영향을 비교합니다.
+## 제품 목표
+
+운영자가 카메라 영상에서 착륙 후보 지점을 선택하면, 그 주변에 기체가 들어갈 공간이 있는지 평가합니다. 평가 결과와 판단 근거를 보여주고, 관측이 부족해 평가할 수 없으면 그 이유를 표시합니다. 이 기능은 개발 예정입니다.
+
+## 현재 실행할 수 있는 기준선
+
+PX4 SITL과 Gazebo에서 하방 카메라로 표식이 있는 지정 패드를 찾고 접근·정렬·하강을 수행합니다. 관측의 유효 시간과 소실에 대응하는 착륙 판단기, ArUco 및 학습 기반 마커 검출기, 접지 판정 도구를 실행할 수 있습니다.
+
+- C++20 판단기와 가짜 관측 데모를 실행합니다. [호스트 빌드 및 테스트](tests/README.md)
+- 마커 기반 착륙을 시뮬레이션하고 접지 결과를 평가합니다. [PX4·Gazebo 실행](tools/sitl/README.md)
+- 합성 영상에서 마커 검출과 처리 지연을 비교합니다. [인식 벤치마크](tools/benchmark/README.md)
+- 각 실행의 시험 조건과 판정을 확인합니다. [기존 SITL 실행 시도 239건](docs/validation/2026-12-06-case-results.md)

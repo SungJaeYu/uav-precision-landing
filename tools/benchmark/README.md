@@ -1,4 +1,4 @@
-# Synthetic perception benchmark
+# Synthetic perception benchmark for marked landing pads
 
 Run from the repository root with Python, NumPy, OpenCV with ArUco, PyTorch and ONNX installed. The recorded run used Python 3.11, OpenCV 4.8.0 and PyTorch 2.7.0 on macOS arm64. Both PyTorch and OpenCV used one CPU thread.
 

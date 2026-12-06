@@ -1,4 +1,4 @@
-# PX4 + Gazebo landing trial
+# Marker-based landing baseline in PX4 and Gazebo
 
 Run these commands from the repository root on a Docker host with Linux
 ARM64 support. The build uses the pinned PX4 1.18.0 Gazebo Harmonic runtime.

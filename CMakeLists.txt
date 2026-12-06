@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(UavPrecisionLanding LANGUAGES CXX)
+project(UavLandingSiteAssessment LANGUAGES CXX)
 
 include(CTest)
 
