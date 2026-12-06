@@ -40,6 +40,47 @@ Run `python3 tools/flight/check_blackout.py build/sitl-evidence/TRIAL_NAME` to
 verify the camera outage independently from touchdown. It checks the published
 movement commands and the capture time of the first frame used after recovery.
 
+For an airborne blackout trial, add `-e SITL_CAPTURE_BLACKOUT=1` to the
+`docker run` options. The Linux container needs its default packet-capture
+capability (`CAP_NET_RAW`). The trial saves outbound MAVLink datagrams and the
+PX4 ULog alongside the regular evidence. Run the transport checker on the host
+with `pyulog` installed.
+
+```sh
+python3 tools/sitl/check_blackout_transport.py build/sitl-evidence/TRIAL_NAME
+```
+
+For a sustained outage that exceeds the mission deadline, use
+`--blackout-s 90` on the mission and `--expect-timeout` on the checker. It
+checks the interval through the mission deadline, 76 simulated seconds from
+the first nonzero simulation time with the default limits, including the final
+outbound zero. The three reported evidence streams are outbound MAVLink
+commands, PX4 trajectory and mode samples, and Gazebo clearance and contact
+evidence. This checker returns 0 for pass, 1 for an observed violation, and
+2 for incomplete or ambiguous evidence. Score touchdown separately.
+
+On an eight-vCPU Linux guest with container CPU IDs 0 through 7 available,
+the following settings reproduced the three-second recovery and the sustained
+outage through the mission deadline. Use a fresh trial name for each run.
+
+```sh
+docker run --rm --init --platform linux/arm64 --network uav-landing-sitl \
+  -e LP_NUM_THREADS=2 -e SITL_GAZEBO_SEED=42 -e SITL_CAPTURE_BLACKOUT=1 \
+  -e SITL_GAZEBO_CPUS=0-3 -e SITL_COMPANION_CPUS=4-5 -e SITL_PX4_CPUS=6-7 \
+  --mount "type=bind,src=$PWD,dst=/project,readonly" \
+  --mount "type=bind,src=$PWD/build/sitl-evidence,dst=/evidence" \
+  uav-landing-sitl blackout-3s-affinity --blackout-s 3
+```
+
+For the sustained trial, use `blackout-90s-affinity --blackout-s 90` and
+check its evidence with `--expect-timeout`. `LP_NUM_THREADS=2` limits the
+software renderer's worker threads. The three CPU lists constrain Gazebo, the
+companion and its perception worker, and PX4 to subsets of the guest CPUs.
+Each CPU list accepts comma-separated CPU IDs and inclusive ranges and requires
+`taskset` in the container. An omitted or empty list leaves that process with
+its inherited CPU affinity. Treat these results as evidence for this CPU
+allocation and renderer setting.
+
 Use separate trials with `--inject-fault stalled_guidance`, `--inject-fault
 stalled_bridge`, `--inject-fault exited_bridge`, or `--inject-fault
 px4_mode_loss` to exercise aborted guidance. Inspect `events.csv` for the

@@ -91,7 +91,9 @@ def create_detector(config, model):
         observer = OnnxObserver(config, model)
 
     def observe(payload):
-        gray, frame, attitude = payload
+        pixels, frame, attitude = payload
+        rgb = np.frombuffer(pixels, dtype=np.uint8).reshape(480, 640, 3)
+        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
         observer.camera_to_ned, observer.camera_origin_ned = (
             np.asarray(value) for value in camera_pose_ned(*attitude)
         )

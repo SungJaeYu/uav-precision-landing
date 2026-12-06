@@ -1,5 +1,7 @@
 from contextlib import nullcontext
 from importlib.util import module_from_spec, spec_from_file_location
+from io import StringIO
+import json
 from pathlib import Path
 from subprocess import Popen as subprocess_popen
 import sys
@@ -9,7 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from check_blackout import check
+from check_blackout import BlackoutEvidenceError, BlackoutViolation, check, main
 from evidence_writer import ControlTiming
 from watchdog import (
     DecisionBridge, VelocityWatchdog, drain_after_shutdown, frame_rejection, guidance_fault,
@@ -275,10 +277,12 @@ class BlackoutProofTest(unittest.TestCase):
             dict(sim_time_s=time_s, frame_id=frame, frame_age_ms=age, state=state,
                  observation_reason=reason, vn_m_s=0, ve_m_s=0, vd_m_s=down)
             for time_s, frame, age, state, reason, down in [
-                (1, 4, 3, "Descend", "valid", 0.32),
+                (1, 4, 3, "Descend", "detected", 0.32),
                 (1.05, 4, "", "Hold", "injected_image_blackout", 0),
                 (1.15, 4, "", "Hold", "injected_image_blackout", 0),
-                (1.3, 10, 15, "Align", "valid", 0),
+                (1.3, 10, 15, "Align", "detected", 0),
+                (1.4, 10, 115, "Align", "detected", 0),
+                (1.5, 11, 15, "Descend", "detected", 0.32),
             ]
         ]
         return events, decisions
@@ -289,11 +293,153 @@ class BlackoutProofTest(unittest.TestCase):
     def test_commanded_descent_during_blackout_fails(self):
         events, decisions = self.evidence()
         decisions[1]["vd_m_s"] = 0.1
-        with self.assertRaisesRegex(ValueError, "non-hold"):
+        with self.assertRaisesRegex(BlackoutViolation, "non-hold"):
             check(events, decisions)
 
     def test_preblackout_frame_recovery_fails(self):
         events, decisions = self.evidence()
-        decisions[-1]["frame_age_ms"] = 80
+        decisions[-3]["frame_age_ms"] = 80
         with self.assertRaisesRegex(ValueError, "fresh post-blackout"):
             check(events, decisions)
+
+
+    def test_motion_between_complete_and_recovered_fails(self):
+        events, decisions = self.evidence()
+        decisions.insert(3, dict(decisions[-1], sim_time_s=1.25))
+        with self.assertRaisesRegex(BlackoutViolation, "before recovery"):
+            check(events, decisions)
+
+    def test_descent_on_recovery_frame_fails(self):
+        events, decisions = self.evidence()
+        decisions[3].update(state="Descend", vd_m_s=0.32)
+        with self.assertRaisesRegex(BlackoutViolation, "Align"):
+            check(events, decisions)
+
+    def test_stale_age_at_exact_expiry_fails(self):
+        events, decisions = self.evidence()
+        decisions[3].update(frame_captured_sim_ns=1_285_000_000)
+        decisions[-1].update(frame_age_ms=200, frame_captured_sim_ns=1_300_000_000)
+        with self.assertRaisesRegex(BlackoutViolation, "fresh post-blackout"):
+            check(events, decisions)
+
+    def test_exact_capture_resolves_rounded_age_at_expiry(self):
+        events, decisions = self.evidence()
+        decisions[3].update(frame_captured_sim_ns=1_285_000_000)
+        decisions[-1].update(frame_age_ms=200, frame_captured_sim_ns=1_300_001_000)
+        self.assertAlmostEqual(check(events, decisions)["resume_frame_age_ms"], 199.999)
+
+    def test_legacy_capture_bucket_overlapping_boundary_is_insufficient(self):
+        events, decisions = self.evidence()
+        events[4]["value"] = 0.2495
+        decisions[3]["frame_age_ms"] = 51
+        with self.assertRaisesRegex(BlackoutEvidenceError, "rounded evidence cannot establish"):
+            check(events, decisions)
+
+    def test_exact_capture_resolves_rounded_blackout_end(self):
+        events, decisions = self.evidence()
+        events[4]["value"] = 0.2495
+        decisions[3].update(frame_age_ms=51, frame_captured_sim_ns=1_249_600_000)
+        decisions[-1].update(frame_captured_sim_ns=1_485_000_000)
+        self.assertAlmostEqual(check(events, decisions)["recovery_frame_age_ms"], 50.4)
+        decisions[3]["frame_captured_sim_ns"] = 1_249_400_000
+        with self.assertRaisesRegex(ValueError, "fresh post-blackout"):
+            check(events, decisions)
+
+    def test_reused_frame_on_first_descent_fails(self):
+        events, decisions = self.evidence()
+        decisions[-1].update(frame_id=10, frame_age_ms=15)
+        with self.assertRaisesRegex(BlackoutViolation, "distinct"):
+            check(events, decisions)
+
+    def test_missing_descent_fails(self):
+        events, decisions = self.evidence()
+        with self.assertRaisesRegex(BlackoutEvidenceError, "no evidence of resumed descent"):
+            check(events, decisions[:-1])
+
+    def test_later_confirmation_after_neutral_hold(self):
+        events, decisions = self.evidence()
+        decisions[4].update(state="Hold", frame_age_ms="", observation_reason="no_marker")
+        self.assertEqual(check(events, decisions)["resume_frame_id"], 11)
+
+    def test_gap_before_resumed_descent_fails(self):
+        events, decisions = self.evidence()
+        with self.assertRaisesRegex(ValueError, "evidence has a gap"):
+            check(events, decisions[:4] + decisions[5:])
+
+    def test_new_frame_identifier_with_same_capture_fails(self):
+        events, decisions = self.evidence()
+        decisions[4]["frame_age_ms"] = 115
+        decisions.pop()
+        decisions[4].update(state="Descend", frame_id=11, vd_m_s=0.32)
+        with self.assertRaisesRegex(BlackoutEvidenceError, "distinct newer capture"):
+            check(events, decisions)
+
+    def test_invalid_recovery_observation_fails(self):
+        events, decisions = self.evidence()
+        decisions[3]["observation_reason"] = "no_marker"
+        with self.assertRaisesRegex(ValueError, "fresh post-blackout"):
+            check(events, decisions)
+
+    def test_nonfinite_evidence_fails(self):
+        events, decisions = self.evidence()
+        decisions[-1]["sim_time_s"] = "nan"
+        with self.assertRaisesRegex(ValueError, "nonfinite"):
+            check(events, decisions)
+
+    @staticmethod
+    def sustained_evidence():
+        events, decisions = BlackoutProofTest.evidence()
+        events = events[:2] + events[4:]
+        events[-1]["value"] = 10
+        events.append(dict(sim_time_s=2.03, source="watchdog", event="zero_velocity_on_abort",
+                           value="true"))
+        decisions = decisions[:3]
+        decisions.extend(dict(decisions[-1], sim_time_s=1.15 + step / 10)
+                         for step in range(1, 9))
+        timeout = ("RuntimeError: simulation deadline in guidance", 0.1, 0.9)
+        return events, decisions, timeout
+
+    def test_sustained_suppression_through_deadline_aborts(self):
+        events, decisions, timeout = self.sustained_evidence()
+        result = check(events, decisions, timeout=timeout)
+        self.assertEqual(result["outcome"], "safe_deadline_abort")
+        self.assertEqual(result["abort_time_s"], 2.03)
+
+    def test_sustained_blackout_with_missing_last_decision_fails(self):
+        events, decisions, timeout = self.sustained_evidence()
+        with self.assertRaisesRegex(ValueError, "evidence has a gap"):
+            check(events, decisions[:-1], timeout=timeout)
+
+    def test_sustained_blackout_requires_terminal_zero_event(self):
+        events, decisions, timeout = self.sustained_evidence()
+        with self.assertRaisesRegex(ValueError, "zero_velocity_on_abort"):
+            check(events[:-1], decisions, timeout=timeout)
+
+    def test_sustained_blackout_rejects_non_deadline_abort(self):
+        events, decisions, timeout = self.sustained_evidence()
+        with self.assertRaisesRegex(ValueError, "unexpected terminal failure"):
+            check(events, decisions, timeout=("RuntimeError: lease expired", *timeout[1:]))
+
+    def test_sustained_blackout_rejects_touchdown_evidence(self):
+        events, decisions, timeout = self.sustained_evidence()
+        events.append(dict(sim_time_s=1.9, source="px4", event="landed", value="true"))
+        with self.assertRaisesRegex(ValueError, "landing evidence"):
+            check(events, decisions, timeout=timeout)
+
+    def test_cli_distinguishes_violations_from_insufficient_evidence(self):
+        events, decisions = self.evidence()
+        violating = [dict(row) for row in decisions]
+        violating[1]["vd_m_s"] = 0.1
+        for rows, code, status in (
+                (decisions, 0, "pass"),
+                (violating, 1, "fail"),
+                (decisions[:-1], 2, "inconclusive")):
+            with self.subTest(status=status):
+                def run_check(_trial, *, expect_timeout=False):
+                    return check(events, rows)
+
+                with (patch("sys.argv", ["check_blackout.py", "trial"]),
+                      patch("sys.stdout", new_callable=StringIO) as output,
+                      patch("check_blackout.check_trial", run_check)):
+                    self.assertEqual(main(), code)
+                self.assertEqual(json.loads(output.getvalue())["status"], status)

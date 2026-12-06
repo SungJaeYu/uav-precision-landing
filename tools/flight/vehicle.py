@@ -10,6 +10,8 @@ from px4_modes import decode_px4_mode
 
 
 MAV = mavutil.mavlink
+TELEMETRY_POLL_MAX_MESSAGES = 64
+TELEMETRY_POLL_CPU_S = 0.02
 
 
 class Vehicle:
@@ -17,6 +19,9 @@ class Vehicle:
         self.link = mavutil.mavlink_connection("udpin:127.0.0.1:14540", source_system=245)
         self.send_lock = Lock()
         self.started = time.monotonic()
+        self.last_drained = self.started
+        self.discard_until_drained = False
+        self.resync_required = set()
         self.last_heartbeat_sent = float("-inf")
         self.received = {}
         self.heartbeat = None
@@ -33,11 +38,39 @@ class Vehicle:
                                              MAV.MAV_AUTOPILOT_INVALID, 0, 0,
                                              MAV.MAV_STATE_ACTIVE)
             self.last_heartbeat_sent = now
-        while (message := self.link.recv_match(blocking=False)) is not None:
+        # Do not publish a partial batch. A mode revocation may be queued behind it.
+        received_before = self.last_drained
+        cpu_deadline = time.thread_time() + TELEMETRY_POLL_CPU_S
+        messages = []
+        pending = True
+        for _ in range(TELEMETRY_POLL_MAX_MESSAGES):
+            message = self.link.recv_match(blocking=False)
+            if message is None:
+                if not self.link.select(0):
+                    pending = self.link.mav.buf_len() > 0
+                    break
+            elif message.get_srcSystem() == 1 and message.get_srcComponent() == 1:
+                messages.append(message)
+            if time.thread_time() >= cpu_deadline:
+                break
+        if pending and (self.link.select(0) or self.link.mav.buf_len()):
+            self.resync_required = {"HEARTBEAT", "LOCAL_POSITION_NED", "ATTITUDE"}
+            self.attitude = None
+            self.position = None
+            self.landed = None
+            self.discard_until_drained = True
+            return False
+        self.last_drained = now
+        if self.discard_until_drained:
+            self.discard_until_drained = False
+            return False
+
+        for message in messages:
             kind = message.get_type()
-            if message.get_srcSystem() != 1 or message.get_srcComponent() != 1:
-                continue
-            self.received[kind] = now
+            # The UDP receiver has no arrival timestamps. Use the earlier poll
+            # boundary so delayed processing cannot give buffered data a new lease.
+            self.received[kind] = received_before
+            self.resync_required.discard(kind)
             if kind == "HEARTBEAT":
                 self.heartbeat = message
                 self.mode = decode_px4_mode(message.custom_mode, mavutil.mode_string_v10(message))
@@ -54,6 +87,8 @@ class Vehicle:
                 self.position = message
             elif kind == "COMMAND_ACK":
                 on_event("px4", f"command_{message.command}_ack", message.result)
+        return (not self.resync_required
+                and "HEARTBEAT" in self.received and "LOCAL_POSITION_NED" in self.received)
 
     def command(self, command, *params, send_guard=None):
         with self.send_lock:

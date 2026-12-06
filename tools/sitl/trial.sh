@@ -7,6 +7,39 @@ if [[ $# == 0 || ! $1 =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
     exit 2
 fi
 
+for option in SITL_GAZEBO_CPUS SITL_COMPANION_CPUS SITL_PX4_CPUS; do
+    cpus=${!option:-}
+    [[ -n $cpus ]] || continue
+    if ! command -v taskset >/dev/null; then
+        echo "$option requires taskset inside the SITL container." >&2
+        exit 2
+    fi
+    if [[ ! $cpus =~ ^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$ ]] ||
+            ! taskset -c "$cpus" python3 -c '
+import os
+import sys
+
+available = os.sched_getaffinity(0)
+for item in sys.argv[1].split(","):
+    first, _, last = item.partition("-")
+    begin, end = int(first), int(last or first)
+    if begin > end or any(cpu not in available for cpu in range(begin, end + 1)):
+        sys.exit(1)
+' "$cpus"; then
+        echo "$option='$cpus' is invalid or includes unavailable container CPUs." >&2
+        exit 2
+    fi
+done
+
+exec_on_cpus() {
+    local cpus=$1
+    shift
+    if [[ -n $cpus ]]; then
+        exec taskset -c "$cpus" "$@"
+    fi
+    exec "$@"
+}
+
 project=/project
 flight=$project/tools/flight
 px4=/opt/px4-gazebo
@@ -15,7 +48,7 @@ out=/evidence/$1
 shift
 mkdir "$out"
 work=$(mktemp -d)
-gz_pid= px4_pid= gcs_pid= mission_pid=
+gz_pid= px4_pid= gcs_pid= mission_pid= capture_pid=
 phase=setup
 cleanup() {
     printf '%s\n' "$phase" >"$out/trial-phase"
@@ -39,7 +72,18 @@ cleanup() {
     for pid in "${children[@]}"; do
         kill -KILL "$pid" 2>/dev/null || true
     done
-    wait || true
+    for pid in "${children[@]}"; do
+        wait "$pid" || true
+    done
+    if [[ ${SITL_CAPTURE_BLACKOUT:-0} == 1 ]]; then
+        if [[ -n $capture_pid ]]; then
+            kill "$capture_pid" 2>/dev/null || true
+            wait "$capture_pid" || true
+        fi
+        if [[ -d "$work/log" ]]; then
+            cp -R "$work/log" "$out/px4-ulog"
+        fi
+    fi
     rm -rf -- "$work"
 }
 trap cleanup EXIT
@@ -66,7 +110,8 @@ if [[ -n ${SITL_GAZEBO_SEED:-} ]]; then
     gz_options+=(--seed "$SITL_GAZEBO_SEED")
     printf '%s\n' "$SITL_GAZEBO_SEED" >"$out/gazebo-seed"
 fi
-gz sim -s -r --headless-rendering "${gz_options[@]}" "$world" >"$out/gazebo.log" 2>&1 &
+exec_on_cpus "${SITL_GAZEBO_CPUS:-}" gz sim -s -r --headless-rendering "${gz_options[@]}" "$world" \
+    >"$out/gazebo.log" 2>&1 &
 gz_pid=$!
 python3 "$project/tools/sitl/gcs_heartbeat.py" >"$out/gcs.log" 2>&1 &
 gcs_pid=$!
@@ -85,13 +130,25 @@ if [[ $ready != true ]]; then
     exit 2
 fi
 
+if [[ ${SITL_CAPTURE_BLACKOUT:-0} == 1 ]]; then
+    phase=mavlink_capture
+    python3 "$project/tools/sitl/capture_mavlink.py" "$out" >"$out/mavlink-capture.log" 2>&1 &
+    capture_pid=$!
+    for ((attempt = 0; attempt < 100; ++attempt)); do
+        [[ ! -f "$out/mavlink.ready" ]] || break
+        kill -0 "$capture_pid"
+        sleep 0.05
+    done
+    [[ -f "$out/mavlink.ready" ]]
+fi
+
 phase=mission
 PX4_GZ_STANDALONE=1 PX4_GZ_MODEL_NAME=landing_x500 PX4_GZ_WORLD=landing_flight \
     PX4_SYS_AUTOSTART=4001 PX4_SIM_MODEL=gz_x500 \
-    px4-gazebo -d "$px4/etc" >"$out/px4.log" 2>&1 &
+    exec_on_cpus "${SITL_PX4_CPUS:-}" px4-gazebo -d "$px4/etc" >"$out/px4.log" 2>&1 &
 px4_pid=$!
 
-python3 "$flight/mission.py" "$@" --out "$out" --decision "$work/decision" \
+exec_on_cpus "${SITL_COMPANION_CPUS:-}" python3 "$flight/mission.py" "$@" --out "$out" --decision "$work/decision" \
     >"$out/mission.log" 2>&1 &
 mission_pid=$!
 mission_status=0

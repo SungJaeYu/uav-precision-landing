@@ -203,11 +203,18 @@ def drain_after_shutdown(watchdog, drain):
         drain()
 
 
-def guidance_fault(vehicle, now):
+def telemetry_freshness_fault(vehicle, now):
     if now - vehicle.received.get("HEARTBEAT", float("-inf")) >= 2.5:
         return "stale_px4_heartbeat"
     if now - vehicle.received.get("LOCAL_POSITION_NED", float("-inf")) >= 0.5:
         return "stale_px4_local_position"
+    return None
+
+
+def guidance_fault(vehicle, now):
+    fault = telemetry_freshness_fault(vehicle, now)
+    if fault:
+        return fault
     if vehicle.mode != "OFFBOARD" or not vehicle.armed:
         return "px4_left_offboard"
     return None

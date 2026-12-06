@@ -93,7 +93,8 @@ class ControlTiming:
     def __init__(self, writer):
         self.writer = writer
         writer.writerow(["sim_time_s", "started_monotonic_s", "phase", "period_ms",
-                         "active_ms", *(f"{stage}_ms" for stage in self.stages)])
+                         "active_ms", *(f"{stage}_ms" for stage in self.stages),
+                         "telemetry_thread_cpu_ms"])
         self.tick = None
         self.progress = (None, None, None)
 
@@ -105,6 +106,7 @@ class ControlTiming:
         self.tick = tick
         self.context = sim_s, phase
         self.durations = {}
+        self.telemetry_thread_cpu_ms = ""
         self.active_until = tick
 
     def mark(self, stage, started):
@@ -117,9 +119,12 @@ class ControlTiming:
     def measure(self, stage):
         started = time.monotonic()
         self.start(stage, started)
+        cpu_started_ns = time.thread_time_ns() if stage == "telemetry" else None
         try:
             yield
         finally:
+            if cpu_started_ns is not None:
+                self.telemetry_thread_cpu_ms = (time.thread_time_ns() - cpu_started_ns) / 1_000_000
             self.mark(stage, started)
 
     def finish(self):
@@ -133,5 +138,6 @@ class ControlTiming:
         period = "" if next_tick is None else 1000 * (next_tick - self.tick)
         self.writer.writerow([sim_s, self.tick, phase, period,
                               1000 * (self.active_until - self.tick),
-                              *(self.durations.get(stage, "") for stage in self.stages)])
+                              *(self.durations.get(stage, "") for stage in self.stages),
+                              self.telemetry_thread_cpu_ms])
         self.tick = None
