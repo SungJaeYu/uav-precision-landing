@@ -1,0 +1,102 @@
+import importlib.util
+import json
+import unittest
+from dataclasses import replace
+
+import numpy as np
+
+from site_assessment import Intrinsics, Limits, assess
+
+
+class DepthAssessmentTest(unittest.TestCase):
+    def setUp(self):
+        self.rgb = np.full((160, 200, 3), 100, dtype=np.uint8)
+        self.intrinsics = Intrinsics(160, 160, 100, 80)
+        self.click = (100, 80)
+
+    def assess(self, depth=None, **kwargs):
+        return assess(
+            [self.rgb], [2.0], self.intrinsics, self.click, depth_m=depth, **kwargs
+        )
+
+    def test_flat_depth_requires_surface_confirmation(self):
+        depth = np.full(self.rgb.shape[:2], 2.0)
+        self.assertEqual(self.assess(depth).reasons, ("contact_surface_unconfirmed",))
+        report = self.assess(depth, surface_visible=True)
+        self.assertEqual(report.status, "suitable")
+        self.assertEqual(report.metrics["coverage"], 1.0)
+        json.dumps(report.to_dict(), allow_nan=False)
+
+    def test_sloped_depth_exceeds_limit(self):
+        slope = np.tan(np.deg2rad(24))
+        ray_x = (np.arange(self.rgb.shape[1]) - self.intrinsics.cx) / self.intrinsics.fx
+        depth = np.broadcast_to(2 / (1 + slope * ray_x), self.rgb.shape[:2])
+        report = self.assess(depth, surface_visible=True)
+        self.assertEqual(report.status, "unsuitable")
+        self.assertIn("slope_exceeds_limit", report.reasons)
+        self.assertAlmostEqual(report.metrics["slope_deg"], 24.0)
+
+    def test_missing_interior_patch(self):
+        depth = np.full(self.rgb.shape[:2], 2.0)
+        depth[70:79, 108:117] = np.nan
+        report = self.assess(depth, surface_visible=True)
+        self.assertEqual(report.reasons, ("insufficient_footprint_coverage",))
+
+    def test_camera_baseline_required(self):
+        self.assertEqual(self.assess().reasons, ("insufficient_vertical_baseline",))
+
+    def test_logged_pose_outside_camera_model(self):
+        depth = np.full(self.rgb.shape[:2], 2.0)
+        report = self.assess(
+            depth, surface_visible=True,
+            horizontal_offsets_m=np.array([[0.0, 0.02]]),
+            attitude_offsets_rad=np.array([[0.0, 0.01, 0.0]]),
+        )
+        self.assertEqual(report.status, "unknown")
+        self.assertEqual(
+            report.reasons, ("nonvertical_camera_translation", "incorrect_camera_attitude")
+        )
+
+    def test_invalid_relief_bound_does_not_yield_suitable(self):
+        image = np.zeros((201, 201, 3), dtype=np.uint8)
+        camera = Intrinsics(260, 260, 100, 100)
+        depth = np.full(image.shape[:2], 3.0)
+        depth[100, 141] -= 0.069
+        report = assess([image], [3.0], camera, (100, 100), depth_m=depth, surface_visible=True)
+        self.assertEqual(report.status, "unknown")
+        self.assertIn("relief_uncertainty_crosses_limit", report.reasons)
+
+    def test_invalid_depth_and_limits_raise(self):
+        with self.assertRaises(ValueError):
+            self.assess(np.zeros((2, 2)))
+        with self.assertRaises(ValueError):
+            replace(Limits(), max_slope_deg=91)
+
+
+@unittest.skipUnless(importlib.util.find_spec("cv2"), "assessment OpenCV extra unavailable")
+class RgbAssessmentTest(unittest.TestCase):
+    def test_calibrated_axial_geometry_with_exposure_change(self):
+        camera = Intrinsics(420, 420, 320, 190)
+        u, v = np.meshgrid(np.arange(640), np.arange(380))
+        ray_x = (u - camera.cx) / camera.fx
+        ray_y = (v - camera.cy) / camera.fy
+        heights = [3.0, 4.5, 6.0]
+        for slope_deg, status in ((3, "suitable"), (19, "unsuitable")):
+            slope = np.tan(np.deg2rad(slope_deg))
+            frames = []
+            for height, gain, offset in zip(heights, [1.0, 1.05, 0.82], [0, 5, 17]):
+                depth = height / (1 + slope * ray_x)
+                x = ray_x * depth
+                y = ray_y * depth
+                texture = (130 + 42 * np.sin(81*x + 27*y) + 34 * np.sin(36*x + 63*y)
+                           + 10 * np.sin(40*x + 19*y))
+                intensity = np.clip(gain * texture + offset, 0, 255).astype(np.uint8)
+                frames.append(np.repeat(intensity[..., None], 3, axis=2))
+            with self.subTest(slope_deg=slope_deg):
+                report = assess(frames, heights, camera, (465, 190), surface_visible=True)
+                self.assertEqual(report.status, status)
+                self.assertAlmostEqual(report.metrics["slope_deg"], slope_deg, delta=0.3)
+
+
+if __name__ == "__main__":
+    unittest.main()
