@@ -114,7 +114,9 @@ export PATH="$px4/bin:$PATH"
 world=$out/landing_flight.sdf
 limits=$out/acceptance.json
 cp "$flight/acceptance.json" "$limits"
-python3 "$flight/scene.py" "$world" --spawn-xy "${SITL_SPAWN_EAST_M:-0}" "${SITL_SPAWN_NORTH_M:-0}"
+python3 "$flight/scene.py" "$world" \
+    --spawn-xy "${SITL_SPAWN_EAST_M:-0}" "${SITL_SPAWN_NORTH_M:-0}" \
+    --ground-surface "${SITL_GROUND_SURFACE:-plain}"
 g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -I"$project/include" \
     "$project/src/landing.cpp" "$flight/decision.cpp" -o "$work/decision"
 cd "$work"

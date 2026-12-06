@@ -163,6 +163,22 @@ simulation timestamps. `capture.json` records capture integrity and dropped
 optional camera samples. Missing or incomplete integrity evidence prevents
 the trial wrapper from reporting a pass.
 
+### Ground surface comparison
+
+Set `-e SITL_GROUND_SURFACE=concrete` on the Docker run to render a textured
+ground around the landing pad. The default is `plain`. The concrete option
+uses a bundled, procedurally generated grayscale tile that repeats every
+2 metres across the 20 m ground visual. Both options use the same collision
+plane, pad, lighting and camera. The generated `landing_flight.sdf` in the
+trial directory records the chosen visual and its asset references. To regenerate
+the bundled tile on a host with Pillow, run
+`python3 sim/pad/concrete_ground/generate_texture.py` from the repository root.
+
+For a paired flight, use the same `SITL_GAZEBO_SEED`, spawn position and
+detector, and pass `--camera-recording dense --blackout-s 3` to both trials.
+Compare images with similar camera height and pad position, then run the
+blackout transport checker and touchdown evaluator on each trial.
+
 ### Camera recording and replay
 
 The default `--camera-recording sampled` requests an image roughly every third

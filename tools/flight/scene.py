@@ -14,16 +14,40 @@ CAMERA_TOPIC = "/landing_flight/camera"
 VEHICLE = "landing_x500"
 PAD_X = 0.48
 PAD_Y = 0.32
+GROUND_SURFACES = ("plain", "concrete")
 PAD_CONTACT_TOPIC = (
     f"/world/{WORLD}/model/evaluation_pad/link/platform/sensor/platform_contact/contact"
 )
 
 
-def write_world(path, spawn_xy=(0, 0)):
+def write_world(path, spawn_xy=(0, 0), ground_surface="plain"):
+    if ground_surface not in GROUND_SURFACES:
+        raise ValueError(f"Unknown ground surface: {ground_surface}")
     x, y = spawn_xy
     tree = ET.parse(ROOT / "sim/pad/observation.sdf")
     world = tree.getroot().find("world")
     world.set("name", WORLD)
+    if ground_surface == "concrete":
+        ground_link = world.find("model[@name='ground']/link")
+        ground_link.remove(ground_link.find("visual[@name='ground']"))
+        ground_link.append(ET.fromstring("""
+        <visual name="ground">
+          <geometry>
+            <mesh><uri>model://concrete_ground/meshes/surface.obj</uri></mesh>
+          </geometry>
+          <material>
+            <ambient>1 1 1 1</ambient>
+            <diffuse>1 1 1 1</diffuse>
+            <pbr>
+              <metal>
+                <albedo_map>model://concrete_ground/materials/concrete.png</albedo_map>
+                <roughness>1</roughness>
+                <metalness>0</metalness>
+              </metal>
+            </pbr>
+          </material>
+        </visual>
+        """))
     physics = ET.Element("physics", {"name": "physics", "type": "ignored"})
     ET.SubElement(physics, "max_step_size").text = "0.004"
     ET.SubElement(physics, "real_time_factor").text = "1"
@@ -118,7 +142,8 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--spawn-xy", type=float, nargs=2, default=(0, 0),
                         metavar=("EAST_M", "NORTH_M"))
+    parser.add_argument("--ground-surface", choices=GROUND_SURFACES, default="plain")
     args = parser.parse_args()
     if not all(map(isfinite, args.spawn_xy)):
         parser.error("--spawn-xy must contain finite coordinates")
-    write_world(args.output, args.spawn_xy)
+    write_world(args.output, args.spawn_xy, ground_surface=args.ground_surface)
