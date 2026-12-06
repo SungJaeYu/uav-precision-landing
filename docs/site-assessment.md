@@ -73,3 +73,12 @@ NumPy의 `np.savez` 또는 `np.savez_compressed`로 생성한 NPZ를 사용합�
 두 시계 식별자는 비어 있지 않아야 합니다. 시계가 다르면 `depth_timebase_mismatch`, 두 시각의 절대 차이가 허용값을 초과하면 `depth_time_skew`와 함께 `unknown`을 반환합니다. 허용값과 정확히 같은 차이는 통과합니다. 보고서의 `rgb_depth` 모드는 깊이 평가 경로에서 시각 검사로 중단된 경우에도 표시됩니다. 일부 키만 제공하거나 배열의 값 또는 형식이 잘못되면 입력 오류입니다.
 
 CLI에서는 `--max-depth-skew-ns`, Python API에서는 `Limits(max_depth_skew_ns=…)`로 허용값을 비음수 정수 나노초 단위로 지정합니다. 기본값은 0이며 허용값은 호출자가 정합니다. Python API에는 `recorded_sensor_quality.Timestamp` 두 개를 `rgb_reference_timestamp`와 `depth_timestamp` 인자로 전달합니다. 이 검사는 기록에 선언한 두 촬영 시각을 비교합니다. 공간 보정과 RGB·자세·고도의 시각 대응은 기록 준비 단계에서 확인합니다.
+
+
+### 깊이 관측에서 확인한 국소 형상 위반
+
+유효한 정렬 깊이의 면적 관측이 부족하면 보통 `unknown`을 반환합니다. 다만 위치 오차와 클릭 중심 오차를 적용한 뒤에도 두 관측점이 모두 평가 원 안에 있고, 허용하는 어떤 평면도 두 높이를 설명할 수 없으면 `unsuitable`과 `observed_depth_plane_violation`을 반환합니다. 이 판단에는 실제로 관측한 깊이만 사용합니다.
+
+두 점 사이 수평 거리의 상한에 허용 경사의 탄젠트를 곱하고 허용 요철의 두 배를 더하면, 허용 평면이 설명할 수 있는 높이 차이의 상한이 됩니다. 깊이 오차와 카메라 자세 허용 오차를 반영한 실제 높이 차이의 하한이 그 상한보다 클 때만 위반입니다. 보고서에는 높이 차이의 하한 `witness_min_rise_m`, 수평 거리의 상한 `witness_max_horizontal_separation_m`, 허용 높이 차이의 상한 `witness_max_allowed_rise_m`가 미터 단위로 표시됩니다.
+
+이 검사는 보정된 카메라 내부 파라미터와 정렬된 깊이를 전제로 합니다. 후보 조합은 고정 크기 격자에서 관측 높이의 최솟값과 최댓값을 가진 점으로 제한합니다. 위반을 입증할 조합을 찾지 못하면 `unknown`을 유지합니다.
