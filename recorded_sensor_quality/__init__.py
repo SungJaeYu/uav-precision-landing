@@ -9,7 +9,7 @@ from numpy.typing import NDArray
 
 __all__ = [
     "AltitudeSample", "AttitudeSample", "DepthFrame", "Issue", "Limits", "Mode",
-    "QualityReport", "Reason", "RgbFrame", "Sensor", "Timestamp", "assess",
+    "QualityReport", "Reason", "RgbFrame", "Sensor", "Timestamp", "assess", "capture_time_issue",
 ]
 
 
@@ -131,6 +131,17 @@ def _time_issue(sample: Timestamp, rgb: Timestamp | None, limit_ns: int) -> Reas
     if abs(int(sample.ns) - int(rgb.ns)) > int(limit_ns):
         return Reason.TIME_SKEW
     return None
+
+
+def capture_time_issue(
+    reference: Timestamp, sample: Timestamp, max_skew_ns: int,
+) -> Reason | None:
+    """Check a capture pair on one clock with an inclusive absolute skew limit."""
+    if not _nonnegative_int(max_skew_ns):
+        raise ValueError("max_skew_ns must be a nonnegative integer nanosecond count")
+    if not _valid_timestamp(reference):
+        return Reason.INVALID_TIMESTAMP
+    return _time_issue(sample, reference, max_skew_ns)
 
 
 def _image_array(pixels: object) -> bool:

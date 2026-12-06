@@ -94,6 +94,66 @@ class AssessmentCliTests(unittest.TestCase):
         self.assertIsNone(evaluate.call_args.kwargs["horizontal_offsets_m"])
         self.assertIsNone(evaluate.call_args.kwargs["attitude_offsets_rad"])
 
+    def test_capture_metadata_changes_real_assessment_output(self):
+        self.frames = np.zeros((1, 160, 200, 3), dtype=np.uint8)
+        self.heights_m = np.array([2.0])
+        self.calibration = np.array([160.0, 160.0, 100.0, 80.0])
+        depth = np.full(self.frames.shape[1:3], 2.0)
+        args = [*self.args, "--pixel", "100", "80", "--surface-visible"]
+        good_fields = dict(
+            rgb_reference_timestamp_ns=10_000, depth_timestamp_ns=10_000,
+            rgb_timebase="capture", depth_timebase="capture",
+        )
+        cases = [
+            ("legacy", {}, [], "observed_geometry_within_limits"),
+            ("exact default", good_fields, [], "observed_geometry_within_limits"),
+            ("default late", {**good_fields, "depth_timestamp_ns": 10_001}, [], "depth_time_skew"),
+            ("file cannot set tolerance",
+             {**good_fields, "depth_timestamp_ns": 10_001, "max_depth_skew_ns": 100},
+             [], "depth_time_skew"),
+            ("different clocks", {**good_fields, "depth_timebase": "other_clock"},
+             [], "depth_timebase_mismatch"),
+        ]
+        for delta in (-21, -20, 20, 21):
+            reason = "observed_geometry_within_limits" if abs(delta) == 20 else "depth_time_skew"
+            fields = {**good_fields, "depth_timestamp_ns": 10_000 + delta}
+            cases.append((f"delta {delta}", fields, ["--max-depth-skew-ns", "20"], reason))
+        for label, fields, tolerance, reason in cases:
+            with self.subTest(case=label):
+                self.write_recording(depth_m=depth, **fields)
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    self.assertEqual(main([*args, *tolerance]), 0)
+                result = json.loads(output.getvalue())
+                self.assertEqual(result["mode"], "rgb_depth")
+                self.assertEqual(result["reasons"], [reason])
+                self.assertEqual(
+                    result["status"], "suitable" if reason.startswith("observed") else "unknown"
+                )
+
+    def test_incomplete_or_malformed_capture_metadata_exits(self):
+        shape = self.frames.shape[1:3]
+        timing = dict(
+            rgb_reference_timestamp_ns=10_000, depth_timestamp_ns=10_000,
+            rgb_timebase="capture", depth_timebase="capture",
+        )
+        for label, fields, error in (
+            ("partial", {"depth_m": np.ones(shape), "depth_timestamp_ns": 10_000},
+             "depth timing requires"),
+            ("orphan", timing, "depth timing requires"),
+            ("floating timestamp", {**timing, "depth_m": np.ones(shape), "depth_timestamp_ns": 1.0},
+             "nonnegative scalar integer"),
+            ("blank timebase", {**timing, "depth_m": np.ones(shape), "depth_timebase": " "},
+             "nonblank scalar Unicode string"),
+        ):
+            with self.subTest(case=label):
+                self.write_recording(**fields)
+                errors = io.StringIO()
+                with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as exit_error:
+                    main([*self.args, "--pixel", "12", "7"])
+                self.assertEqual(exit_error.exception.code, 2)
+                self.assertIn(error, errors.getvalue())
+
     def test_cancel_stops_before_assessment(self):
         with (
             contextlib.redirect_stderr(io.StringIO()),

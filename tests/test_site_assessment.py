@@ -5,6 +5,7 @@ from dataclasses import replace
 
 import numpy as np
 
+from recorded_sensor_quality import Timestamp
 from site_assessment import Intrinsics, Limits, assess
 
 
@@ -35,6 +36,42 @@ class DepthAssessmentTest(unittest.TestCase):
         self.assertEqual(report.status, "unsuitable")
         self.assertIn("slope_exceeds_limit", report.reasons)
         self.assertAlmostEqual(report.metrics["slope_deg"], 24.0)
+
+    def test_direct_capture_time_bounds(self):
+        depth = np.full(self.rgb.shape[:2], 2.0)
+        reference = Timestamp(10_000, "capture")
+        for delta, clock, reason in (
+            (-21, "capture", "depth_time_skew"),
+            (-20, "capture", "observed_geometry_within_limits"),
+            (20, "capture", "observed_geometry_within_limits"),
+            (21, "capture", "depth_time_skew"),
+            (0, "other_clock", "depth_timebase_mismatch"),
+        ):
+            with self.subTest(delta=delta, clock=clock):
+                report = self.assess(
+                    depth, surface_visible=True, limits=Limits(max_depth_skew_ns=20),
+                    rgb_reference_timestamp=reference,
+                    depth_timestamp=Timestamp(reference.ns + delta, clock),
+                )
+                self.assertEqual(report.reasons, (reason,))
+                self.assertEqual(report.status, "suitable" if reason.startswith("observed") else "unknown")
+
+    def test_direct_invalid_capture_metadata(self):
+        depth = np.full(self.rgb.shape[:2], 2.0)
+        reference = Timestamp(10_000, "capture")
+        for actual_depth, reference_time, depth_time in (
+            (None, reference, reference), (depth, reference, None),
+            (depth, Timestamp(True, "capture"), reference),
+            (depth, reference, Timestamp(-1, "capture")),
+            (depth, reference, Timestamp(10_000, " ")),
+        ):
+            with self.subTest(reference=reference_time, sample=depth_time):
+                with self.assertRaises(ValueError):
+                    self.assess(actual_depth, rgb_reference_timestamp=reference_time,
+                                depth_timestamp=depth_time)
+        for limit in (True, 0.5, -1):
+            with self.subTest(limit=limit), self.assertRaises(ValueError):
+                Limits(max_depth_skew_ns=limit)
 
     def test_missing_interior_patch(self):
         depth = np.full(self.rgb.shape[:2], 2.0)
