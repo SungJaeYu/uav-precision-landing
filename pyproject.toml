@@ -9,5 +9,11 @@ description = "Offline quality checks for recorded RGB, attitude, altitude and o
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26"]
 
+[project.optional-dependencies]
+assessment = ["opencv-python-headless>=4.8,<5"]
+
+[project.scripts]
+landing-site-assess = "site_assessment.cli:main"
+
 [tool.setuptools]
-packages = ["recorded_sensor_quality"]
+packages = ["recorded_sensor_quality", "site_assessment"]

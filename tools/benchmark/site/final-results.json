@@ -1,0 +1,2971 @@
+{
+  "split": "final",
+  "summary": {
+    "correct": 133,
+    "total": 168,
+    "agreement_pct": 79.17,
+    "false_suitable_on_unsuitable": 0,
+    "false_suitable_on_unknown": 6,
+    "family": {
+      "plain": {
+        "correct": 6,
+        "total": 12,
+        "agreement_pct": 50.0
+      },
+      "gentle": {
+        "correct": 6,
+        "total": 12,
+        "agreement_pct": 50.0
+      },
+      "steep": {
+        "correct": 11,
+        "total": 12,
+        "agreement_pct": 91.67
+      },
+      "mixed-flat": {
+        "correct": 6,
+        "total": 12,
+        "agreement_pct": 50.0
+      },
+      "mixed-ramp": {
+        "correct": 7,
+        "total": 12,
+        "agreement_pct": 58.33
+      },
+      "ledge": {
+        "correct": 7,
+        "total": 12,
+        "agreement_pct": 58.33
+      },
+      "slope-limit": {
+        "correct": 12,
+        "total": 12,
+        "agreement_pct": 100.0
+      },
+      "smooth-flat": {
+        "correct": 12,
+        "total": 12,
+        "agreement_pct": 100.0
+      },
+      "smooth-steep": {
+        "correct": 12,
+        "total": 12,
+        "agreement_pct": 100.0
+      },
+      "no-baseline": {
+        "correct": 12,
+        "total": 12,
+        "agreement_pct": 100.0
+      },
+      "cropped": {
+        "correct": 12,
+        "total": 12,
+        "agreement_pct": 100.0
+      },
+      "covered": {
+        "correct": 6,
+        "total": 12,
+        "agreement_pct": 50.0
+      },
+      "sparse": {
+        "correct": 12,
+        "total": 12,
+        "agreement_pct": 100.0
+      },
+      "missing": {
+        "correct": 12,
+        "total": 12,
+        "agreement_pct": 100.0
+      }
+    },
+    "optics": {
+      "clear": {
+        "correct": 22,
+        "total": 28,
+        "agreement_pct": 78.57
+      },
+      "haze": {
+        "correct": 22,
+        "total": 28,
+        "agreement_pct": 78.57
+      },
+      "dim": {
+        "correct": 21,
+        "total": 28,
+        "agreement_pct": 75.0
+      },
+      "overcast": {
+        "correct": 23,
+        "total": 28,
+        "agreement_pct": 82.14
+      },
+      "smear": {
+        "correct": 22,
+        "total": 28,
+        "agreement_pct": 78.57
+      },
+      "exposure": {
+        "correct": 23,
+        "total": 28,
+        "agreement_pct": 82.14
+      }
+    },
+    "exposed_or_data_degraded": {
+      "correct": 127,
+      "total": 156,
+      "agreement_pct": 81.41
+    },
+    "mistaken_exposure_assertion": {
+      "correct": 6,
+      "total": 12,
+      "agreement_pct": 50.0
+    },
+    "worst_families": [
+      "plain",
+      "gentle",
+      "mixed-flat",
+      "covered"
+    ],
+    "confusion_expected_rows_predicted_columns": {
+      "suitable": {
+        "suitable": 30,
+        "unsuitable": 0,
+        "unknown": 18
+      },
+      "unsuitable": {
+        "suitable": 0,
+        "unsuitable": 31,
+        "unknown": 11
+      },
+      "unknown": {
+        "suitable": 6,
+        "unsuitable": 0,
+        "unknown": 72
+      }
+    }
+  },
+  "modes": {
+    "rgb": {
+      "correct": 55,
+      "total": 84,
+      "agreement_pct": 65.48,
+      "false_suitable_on_unsuitable": 0,
+      "false_suitable_on_unknown": 0,
+      "family": {
+        "plain": {
+          "correct": 0,
+          "total": 6,
+          "agreement_pct": 0.0
+        },
+        "gentle": {
+          "correct": 0,
+          "total": 6,
+          "agreement_pct": 0.0
+        },
+        "steep": {
+          "correct": 5,
+          "total": 6,
+          "agreement_pct": 83.33
+        },
+        "mixed-flat": {
+          "correct": 0,
+          "total": 6,
+          "agreement_pct": 0.0
+        },
+        "mixed-ramp": {
+          "correct": 1,
+          "total": 6,
+          "agreement_pct": 16.67
+        },
+        "ledge": {
+          "correct": 1,
+          "total": 6,
+          "agreement_pct": 16.67
+        },
+        "slope-limit": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "smooth-flat": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "smooth-steep": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "no-baseline": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "cropped": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "covered": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "sparse": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "missing": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        }
+      },
+      "optics": {
+        "clear": {
+          "correct": 9,
+          "total": 14,
+          "agreement_pct": 64.29
+        },
+        "haze": {
+          "correct": 9,
+          "total": 14,
+          "agreement_pct": 64.29
+        },
+        "dim": {
+          "correct": 8,
+          "total": 14,
+          "agreement_pct": 57.14
+        },
+        "overcast": {
+          "correct": 10,
+          "total": 14,
+          "agreement_pct": 71.43
+        },
+        "smear": {
+          "correct": 9,
+          "total": 14,
+          "agreement_pct": 64.29
+        },
+        "exposure": {
+          "correct": 10,
+          "total": 14,
+          "agreement_pct": 71.43
+        }
+      },
+      "exposed_or_data_degraded": {
+        "correct": 49,
+        "total": 78,
+        "agreement_pct": 62.82
+      },
+      "mistaken_exposure_assertion": {
+        "correct": 6,
+        "total": 6,
+        "agreement_pct": 100.0
+      },
+      "worst_families": [
+        "plain",
+        "gentle",
+        "mixed-flat"
+      ],
+      "confusion_expected_rows_predicted_columns": {
+        "suitable": {
+          "suitable": 0,
+          "unsuitable": 0,
+          "unknown": 18
+        },
+        "unsuitable": {
+          "suitable": 0,
+          "unsuitable": 7,
+          "unknown": 11
+        },
+        "unknown": {
+          "suitable": 0,
+          "unsuitable": 0,
+          "unknown": 48
+        }
+      }
+    },
+    "rgb_depth": {
+      "correct": 78,
+      "total": 84,
+      "agreement_pct": 92.86,
+      "false_suitable_on_unsuitable": 0,
+      "false_suitable_on_unknown": 6,
+      "family": {
+        "plain": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "gentle": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "steep": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "mixed-flat": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "mixed-ramp": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "ledge": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "slope-limit": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "smooth-flat": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "smooth-steep": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "no-baseline": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "cropped": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "covered": {
+          "correct": 0,
+          "total": 6,
+          "agreement_pct": 0.0
+        },
+        "sparse": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        },
+        "missing": {
+          "correct": 6,
+          "total": 6,
+          "agreement_pct": 100.0
+        }
+      },
+      "optics": {
+        "clear": {
+          "correct": 13,
+          "total": 14,
+          "agreement_pct": 92.86
+        },
+        "haze": {
+          "correct": 13,
+          "total": 14,
+          "agreement_pct": 92.86
+        },
+        "dim": {
+          "correct": 13,
+          "total": 14,
+          "agreement_pct": 92.86
+        },
+        "overcast": {
+          "correct": 13,
+          "total": 14,
+          "agreement_pct": 92.86
+        },
+        "smear": {
+          "correct": 13,
+          "total": 14,
+          "agreement_pct": 92.86
+        },
+        "exposure": {
+          "correct": 13,
+          "total": 14,
+          "agreement_pct": 92.86
+        }
+      },
+      "exposed_or_data_degraded": {
+        "correct": 78,
+        "total": 78,
+        "agreement_pct": 100.0
+      },
+      "mistaken_exposure_assertion": {
+        "correct": 0,
+        "total": 6,
+        "agreement_pct": 0.0
+      },
+      "worst_families": [
+        "covered"
+      ],
+      "confusion_expected_rows_predicted_columns": {
+        "suitable": {
+          "suitable": 30,
+          "unsuitable": 0,
+          "unknown": 0
+        },
+        "unsuitable": {
+          "suitable": 0,
+          "unsuitable": 24,
+          "unknown": 0
+        },
+        "unknown": {
+          "suitable": 6,
+          "unsuitable": 0,
+          "unknown": 24
+        }
+      }
+    }
+  },
+  "depth_corrected_rgb_errors": 29,
+  "depth_introduced_errors": 6,
+  "depth_correctly_resolved_rgb_unknown": 47,
+  "trials": [
+    {
+      "family": "plain",
+      "optics": "clear",
+      "seed": 920000,
+      "mode": "rgb",
+      "click_xy": [
+        227,
+        110
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "plain",
+      "optics": "clear",
+      "seed": 920000,
+      "mode": "rgb_depth",
+      "click_xy": [
+        227,
+        110
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "plain",
+      "optics": "haze",
+      "seed": 920001,
+      "mode": "rgb",
+      "click_xy": [
+        236,
+        104
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "plain",
+      "optics": "haze",
+      "seed": 920001,
+      "mode": "rgb_depth",
+      "click_xy": [
+        236,
+        104
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "plain",
+      "optics": "dim",
+      "seed": 920002,
+      "mode": "rgb",
+      "click_xy": [
+        227,
+        116
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_footprint_coverage"
+      ]
+    },
+    {
+      "family": "plain",
+      "optics": "dim",
+      "seed": 920002,
+      "mode": "rgb_depth",
+      "click_xy": [
+        227,
+        116
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "plain",
+      "optics": "overcast",
+      "seed": 920003,
+      "mode": "rgb",
+      "click_xy": [
+        227,
+        105
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "plain",
+      "optics": "overcast",
+      "seed": 920003,
+      "mode": "rgb_depth",
+      "click_xy": [
+        227,
+        105
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "plain",
+      "optics": "smear",
+      "seed": 920004,
+      "mode": "rgb",
+      "click_xy": [
+        236,
+        114
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "plain",
+      "optics": "smear",
+      "seed": 920004,
+      "mode": "rgb_depth",
+      "click_xy": [
+        236,
+        114
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "plain",
+      "optics": "exposure",
+      "seed": 920005,
+      "mode": "rgb",
+      "click_xy": [
+        227,
+        103
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "plain",
+      "optics": "exposure",
+      "seed": 920005,
+      "mode": "rgb_depth",
+      "click_xy": [
+        227,
+        103
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "gentle",
+      "optics": "clear",
+      "seed": 920100,
+      "mode": "rgb",
+      "click_xy": [
+        229,
+        114
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "gentle",
+      "optics": "clear",
+      "seed": 920100,
+      "mode": "rgb_depth",
+      "click_xy": [
+        229,
+        114
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "gentle",
+      "optics": "haze",
+      "seed": 920101,
+      "mode": "rgb",
+      "click_xy": [
+        236,
+        111
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "gentle",
+      "optics": "haze",
+      "seed": 920101,
+      "mode": "rgb_depth",
+      "click_xy": [
+        236,
+        111
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "gentle",
+      "optics": "dim",
+      "seed": 920102,
+      "mode": "rgb",
+      "click_xy": [
+        235,
+        106
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_footprint_coverage"
+      ]
+    },
+    {
+      "family": "gentle",
+      "optics": "dim",
+      "seed": 920102,
+      "mode": "rgb_depth",
+      "click_xy": [
+        235,
+        106
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "gentle",
+      "optics": "overcast",
+      "seed": 920103,
+      "mode": "rgb",
+      "click_xy": [
+        231,
+        105
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "gentle",
+      "optics": "overcast",
+      "seed": 920103,
+      "mode": "rgb_depth",
+      "click_xy": [
+        231,
+        105
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "gentle",
+      "optics": "smear",
+      "seed": 920104,
+      "mode": "rgb",
+      "click_xy": [
+        233,
+        112
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "slope_uncertainty_crosses_limit",
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "gentle",
+      "optics": "smear",
+      "seed": 920104,
+      "mode": "rgb_depth",
+      "click_xy": [
+        233,
+        112
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "gentle",
+      "optics": "exposure",
+      "seed": 920105,
+      "mode": "rgb",
+      "click_xy": [
+        230,
+        106
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "gentle",
+      "optics": "exposure",
+      "seed": 920105,
+      "mode": "rgb_depth",
+      "click_xy": [
+        230,
+        106
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "steep",
+      "optics": "clear",
+      "seed": 920200,
+      "mode": "rgb",
+      "click_xy": [
+        235,
+        107
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "steep",
+      "optics": "clear",
+      "seed": 920200,
+      "mode": "rgb_depth",
+      "click_xy": [
+        235,
+        107
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "steep",
+      "optics": "haze",
+      "seed": 920201,
+      "mode": "rgb",
+      "click_xy": [
+        235,
+        110
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "steep",
+      "optics": "haze",
+      "seed": 920201,
+      "mode": "rgb_depth",
+      "click_xy": [
+        235,
+        110
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "steep",
+      "optics": "dim",
+      "seed": 920202,
+      "mode": "rgb",
+      "click_xy": [
+        233,
+        116
+      ],
+      "expected": "unsuitable",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_footprint_coverage"
+      ]
+    },
+    {
+      "family": "steep",
+      "optics": "dim",
+      "seed": 920202,
+      "mode": "rgb_depth",
+      "click_xy": [
+        233,
+        116
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "steep",
+      "optics": "overcast",
+      "seed": 920203,
+      "mode": "rgb",
+      "click_xy": [
+        235,
+        103
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "steep",
+      "optics": "overcast",
+      "seed": 920203,
+      "mode": "rgb_depth",
+      "click_xy": [
+        235,
+        103
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "steep",
+      "optics": "smear",
+      "seed": 920204,
+      "mode": "rgb",
+      "click_xy": [
+        237,
+        108
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "steep",
+      "optics": "smear",
+      "seed": 920204,
+      "mode": "rgb_depth",
+      "click_xy": [
+        237,
+        108
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "steep",
+      "optics": "exposure",
+      "seed": 920205,
+      "mode": "rgb",
+      "click_xy": [
+        235,
+        110
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "steep",
+      "optics": "exposure",
+      "seed": 920205,
+      "mode": "rgb_depth",
+      "click_xy": [
+        235,
+        110
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "mixed-flat",
+      "optics": "clear",
+      "seed": 920300,
+      "mode": "rgb",
+      "click_xy": [
+        235,
+        109
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "mixed-flat",
+      "optics": "clear",
+      "seed": 920300,
+      "mode": "rgb_depth",
+      "click_xy": [
+        235,
+        109
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "mixed-flat",
+      "optics": "haze",
+      "seed": 920301,
+      "mode": "rgb",
+      "click_xy": [
+        228,
+        114
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "mixed-flat",
+      "optics": "haze",
+      "seed": 920301,
+      "mode": "rgb_depth",
+      "click_xy": [
+        228,
+        114
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "mixed-flat",
+      "optics": "dim",
+      "seed": 920302,
+      "mode": "rgb",
+      "click_xy": [
+        236,
+        112
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_footprint_coverage"
+      ]
+    },
+    {
+      "family": "mixed-flat",
+      "optics": "dim",
+      "seed": 920302,
+      "mode": "rgb_depth",
+      "click_xy": [
+        236,
+        112
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "mixed-flat",
+      "optics": "overcast",
+      "seed": 920303,
+      "mode": "rgb",
+      "click_xy": [
+        231,
+        116
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "mixed-flat",
+      "optics": "overcast",
+      "seed": 920303,
+      "mode": "rgb_depth",
+      "click_xy": [
+        231,
+        116
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "mixed-flat",
+      "optics": "smear",
+      "seed": 920304,
+      "mode": "rgb",
+      "click_xy": [
+        230,
+        114
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "mixed-flat",
+      "optics": "smear",
+      "seed": 920304,
+      "mode": "rgb_depth",
+      "click_xy": [
+        230,
+        114
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "mixed-flat",
+      "optics": "exposure",
+      "seed": 920305,
+      "mode": "rgb",
+      "click_xy": [
+        227,
+        103
+      ],
+      "expected": "suitable",
+      "predicted": "unknown",
+      "reasons": [
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "mixed-flat",
+      "optics": "exposure",
+      "seed": 920305,
+      "mode": "rgb_depth",
+      "click_xy": [
+        227,
+        103
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "mixed-ramp",
+      "optics": "clear",
+      "seed": 920400,
+      "mode": "rgb",
+      "click_xy": [
+        228,
+        105
+      ],
+      "expected": "unsuitable",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_footprint_coverage"
+      ]
+    },
+    {
+      "family": "mixed-ramp",
+      "optics": "clear",
+      "seed": 920400,
+      "mode": "rgb_depth",
+      "click_xy": [
+        228,
+        105
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "mixed-ramp",
+      "optics": "haze",
+      "seed": 920401,
+      "mode": "rgb",
+      "click_xy": [
+        230,
+        113
+      ],
+      "expected": "unsuitable",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_footprint_coverage"
+      ]
+    },
+    {
+      "family": "mixed-ramp",
+      "optics": "haze",
+      "seed": 920401,
+      "mode": "rgb_depth",
+      "click_xy": [
+        230,
+        113
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "mixed-ramp",
+      "optics": "dim",
+      "seed": 920402,
+      "mode": "rgb",
+      "click_xy": [
+        233,
+        116
+      ],
+      "expected": "unsuitable",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_footprint_coverage"
+      ]
+    },
+    {
+      "family": "mixed-ramp",
+      "optics": "dim",
+      "seed": 920402,
+      "mode": "rgb_depth",
+      "click_xy": [
+        233,
+        116
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "mixed-ramp",
+      "optics": "overcast",
+      "seed": 920403,
+      "mode": "rgb",
+      "click_xy": [
+        233,
+        109
+      ],
+      "expected": "unsuitable",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_footprint_coverage"
+      ]
+    },
+    {
+      "family": "mixed-ramp",
+      "optics": "overcast",
+      "seed": 920403,
+      "mode": "rgb_depth",
+      "click_xy": [
+        233,
+        109
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "mixed-ramp",
+      "optics": "smear",
+      "seed": 920404,
+      "mode": "rgb",
+      "click_xy": [
+        234,
+        108
+      ],
+      "expected": "unsuitable",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_footprint_coverage"
+      ]
+    },
+    {
+      "family": "mixed-ramp",
+      "optics": "smear",
+      "seed": 920404,
+      "mode": "rgb_depth",
+      "click_xy": [
+        234,
+        108
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "mixed-ramp",
+      "optics": "exposure",
+      "seed": 920405,
+      "mode": "rgb",
+      "click_xy": [
+        233,
+        106
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "mixed-ramp",
+      "optics": "exposure",
+      "seed": 920405,
+      "mode": "rgb_depth",
+      "click_xy": [
+        233,
+        106
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "ledge",
+      "optics": "clear",
+      "seed": 920500,
+      "mode": "rgb",
+      "click_xy": [
+        229,
+        107
+      ],
+      "expected": "unsuitable",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_footprint_coverage"
+      ]
+    },
+    {
+      "family": "ledge",
+      "optics": "clear",
+      "seed": 920500,
+      "mode": "rgb_depth",
+      "click_xy": [
+        229,
+        107
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit",
+        "relief_exceeds_limit"
+      ]
+    },
+    {
+      "family": "ledge",
+      "optics": "haze",
+      "seed": 920501,
+      "mode": "rgb",
+      "click_xy": [
+        237,
+        115
+      ],
+      "expected": "unsuitable",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "ledge",
+      "optics": "haze",
+      "seed": 920501,
+      "mode": "rgb_depth",
+      "click_xy": [
+        237,
+        115
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit",
+        "relief_exceeds_limit"
+      ]
+    },
+    {
+      "family": "ledge",
+      "optics": "dim",
+      "seed": 920502,
+      "mode": "rgb",
+      "click_xy": [
+        231,
+        112
+      ],
+      "expected": "unsuitable",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_footprint_coverage"
+      ]
+    },
+    {
+      "family": "ledge",
+      "optics": "dim",
+      "seed": 920502,
+      "mode": "rgb_depth",
+      "click_xy": [
+        231,
+        112
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit",
+        "relief_exceeds_limit"
+      ]
+    },
+    {
+      "family": "ledge",
+      "optics": "overcast",
+      "seed": 920503,
+      "mode": "rgb",
+      "click_xy": [
+        233,
+        108
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit",
+        "relief_exceeds_limit"
+      ]
+    },
+    {
+      "family": "ledge",
+      "optics": "overcast",
+      "seed": 920503,
+      "mode": "rgb_depth",
+      "click_xy": [
+        233,
+        108
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit",
+        "relief_exceeds_limit"
+      ]
+    },
+    {
+      "family": "ledge",
+      "optics": "smear",
+      "seed": 920504,
+      "mode": "rgb",
+      "click_xy": [
+        229,
+        104
+      ],
+      "expected": "unsuitable",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_footprint_coverage"
+      ]
+    },
+    {
+      "family": "ledge",
+      "optics": "smear",
+      "seed": 920504,
+      "mode": "rgb_depth",
+      "click_xy": [
+        229,
+        104
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit",
+        "relief_exceeds_limit"
+      ]
+    },
+    {
+      "family": "ledge",
+      "optics": "exposure",
+      "seed": 920505,
+      "mode": "rgb",
+      "click_xy": [
+        231,
+        115
+      ],
+      "expected": "unsuitable",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_footprint_coverage"
+      ]
+    },
+    {
+      "family": "ledge",
+      "optics": "exposure",
+      "seed": 920505,
+      "mode": "rgb_depth",
+      "click_xy": [
+        231,
+        115
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit",
+        "relief_exceeds_limit"
+      ]
+    },
+    {
+      "family": "slope-limit",
+      "optics": "clear",
+      "seed": 920600,
+      "mode": "rgb",
+      "click_xy": [
+        230,
+        112
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "slope_uncertainty_crosses_limit",
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "slope-limit",
+      "optics": "clear",
+      "seed": 920600,
+      "mode": "rgb_depth",
+      "click_xy": [
+        230,
+        112
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "slope_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "slope-limit",
+      "optics": "haze",
+      "seed": 920601,
+      "mode": "rgb",
+      "click_xy": [
+        229,
+        116
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "slope_uncertainty_crosses_limit",
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "slope-limit",
+      "optics": "haze",
+      "seed": 920601,
+      "mode": "rgb_depth",
+      "click_xy": [
+        229,
+        116
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "slope_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "slope-limit",
+      "optics": "dim",
+      "seed": 920602,
+      "mode": "rgb",
+      "click_xy": [
+        231,
+        108
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_footprint_coverage"
+      ]
+    },
+    {
+      "family": "slope-limit",
+      "optics": "dim",
+      "seed": 920602,
+      "mode": "rgb_depth",
+      "click_xy": [
+        231,
+        108
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "slope_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "slope-limit",
+      "optics": "overcast",
+      "seed": 920603,
+      "mode": "rgb",
+      "click_xy": [
+        233,
+        106
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "slope_uncertainty_crosses_limit",
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "slope-limit",
+      "optics": "overcast",
+      "seed": 920603,
+      "mode": "rgb_depth",
+      "click_xy": [
+        233,
+        106
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "slope_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "slope-limit",
+      "optics": "smear",
+      "seed": 920604,
+      "mode": "rgb",
+      "click_xy": [
+        234,
+        110
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "slope_uncertainty_crosses_limit",
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "slope-limit",
+      "optics": "smear",
+      "seed": 920604,
+      "mode": "rgb_depth",
+      "click_xy": [
+        234,
+        110
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "slope_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "slope-limit",
+      "optics": "exposure",
+      "seed": 920605,
+      "mode": "rgb",
+      "click_xy": [
+        234,
+        104
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "slope_uncertainty_crosses_limit",
+        "relief_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "slope-limit",
+      "optics": "exposure",
+      "seed": 920605,
+      "mode": "rgb_depth",
+      "click_xy": [
+        234,
+        104
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "slope_uncertainty_crosses_limit"
+      ]
+    },
+    {
+      "family": "smooth-flat",
+      "optics": "clear",
+      "seed": 920700,
+      "mode": "rgb",
+      "click_xy": [
+        232,
+        105
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "smooth-flat",
+      "optics": "clear",
+      "seed": 920700,
+      "mode": "rgb_depth",
+      "click_xy": [
+        232,
+        105
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "smooth-flat",
+      "optics": "haze",
+      "seed": 920701,
+      "mode": "rgb",
+      "click_xy": [
+        236,
+        112
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "smooth-flat",
+      "optics": "haze",
+      "seed": 920701,
+      "mode": "rgb_depth",
+      "click_xy": [
+        236,
+        112
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "smooth-flat",
+      "optics": "dim",
+      "seed": 920702,
+      "mode": "rgb",
+      "click_xy": [
+        232,
+        103
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "smooth-flat",
+      "optics": "dim",
+      "seed": 920702,
+      "mode": "rgb_depth",
+      "click_xy": [
+        232,
+        103
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "smooth-flat",
+      "optics": "overcast",
+      "seed": 920703,
+      "mode": "rgb",
+      "click_xy": [
+        229,
+        113
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "smooth-flat",
+      "optics": "overcast",
+      "seed": 920703,
+      "mode": "rgb_depth",
+      "click_xy": [
+        229,
+        113
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "smooth-flat",
+      "optics": "smear",
+      "seed": 920704,
+      "mode": "rgb",
+      "click_xy": [
+        235,
+        110
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "smooth-flat",
+      "optics": "smear",
+      "seed": 920704,
+      "mode": "rgb_depth",
+      "click_xy": [
+        235,
+        110
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "smooth-flat",
+      "optics": "exposure",
+      "seed": 920705,
+      "mode": "rgb",
+      "click_xy": [
+        234,
+        111
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "smooth-flat",
+      "optics": "exposure",
+      "seed": 920705,
+      "mode": "rgb_depth",
+      "click_xy": [
+        234,
+        111
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "smooth-steep",
+      "optics": "clear",
+      "seed": 920800,
+      "mode": "rgb",
+      "click_xy": [
+        231,
+        105
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "smooth-steep",
+      "optics": "clear",
+      "seed": 920800,
+      "mode": "rgb_depth",
+      "click_xy": [
+        231,
+        105
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "smooth-steep",
+      "optics": "haze",
+      "seed": 920801,
+      "mode": "rgb",
+      "click_xy": [
+        233,
+        107
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "smooth-steep",
+      "optics": "haze",
+      "seed": 920801,
+      "mode": "rgb_depth",
+      "click_xy": [
+        233,
+        107
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "smooth-steep",
+      "optics": "dim",
+      "seed": 920802,
+      "mode": "rgb",
+      "click_xy": [
+        227,
+        109
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "smooth-steep",
+      "optics": "dim",
+      "seed": 920802,
+      "mode": "rgb_depth",
+      "click_xy": [
+        227,
+        109
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "smooth-steep",
+      "optics": "overcast",
+      "seed": 920803,
+      "mode": "rgb",
+      "click_xy": [
+        227,
+        110
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "smooth-steep",
+      "optics": "overcast",
+      "seed": 920803,
+      "mode": "rgb_depth",
+      "click_xy": [
+        227,
+        110
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "smooth-steep",
+      "optics": "smear",
+      "seed": 920804,
+      "mode": "rgb",
+      "click_xy": [
+        233,
+        113
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "smooth-steep",
+      "optics": "smear",
+      "seed": 920804,
+      "mode": "rgb_depth",
+      "click_xy": [
+        233,
+        113
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "smooth-steep",
+      "optics": "exposure",
+      "seed": 920805,
+      "mode": "rgb",
+      "click_xy": [
+        231,
+        104
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "smooth-steep",
+      "optics": "exposure",
+      "seed": 920805,
+      "mode": "rgb_depth",
+      "click_xy": [
+        231,
+        104
+      ],
+      "expected": "unsuitable",
+      "predicted": "unsuitable",
+      "reasons": [
+        "slope_exceeds_limit"
+      ]
+    },
+    {
+      "family": "no-baseline",
+      "optics": "clear",
+      "seed": 920900,
+      "mode": "rgb",
+      "click_xy": [
+        227,
+        115
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_vertical_baseline"
+      ]
+    },
+    {
+      "family": "no-baseline",
+      "optics": "clear",
+      "seed": 920900,
+      "mode": "rgb_depth",
+      "click_xy": [
+        227,
+        115
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "no-baseline",
+      "optics": "haze",
+      "seed": 920901,
+      "mode": "rgb",
+      "click_xy": [
+        232,
+        111
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_vertical_baseline"
+      ]
+    },
+    {
+      "family": "no-baseline",
+      "optics": "haze",
+      "seed": 920901,
+      "mode": "rgb_depth",
+      "click_xy": [
+        232,
+        111
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "no-baseline",
+      "optics": "dim",
+      "seed": 920902,
+      "mode": "rgb",
+      "click_xy": [
+        232,
+        110
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_vertical_baseline"
+      ]
+    },
+    {
+      "family": "no-baseline",
+      "optics": "dim",
+      "seed": 920902,
+      "mode": "rgb_depth",
+      "click_xy": [
+        232,
+        110
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "no-baseline",
+      "optics": "overcast",
+      "seed": 920903,
+      "mode": "rgb",
+      "click_xy": [
+        230,
+        115
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_vertical_baseline"
+      ]
+    },
+    {
+      "family": "no-baseline",
+      "optics": "overcast",
+      "seed": 920903,
+      "mode": "rgb_depth",
+      "click_xy": [
+        230,
+        115
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "no-baseline",
+      "optics": "smear",
+      "seed": 920904,
+      "mode": "rgb",
+      "click_xy": [
+        229,
+        114
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_vertical_baseline"
+      ]
+    },
+    {
+      "family": "no-baseline",
+      "optics": "smear",
+      "seed": 920904,
+      "mode": "rgb_depth",
+      "click_xy": [
+        229,
+        114
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "no-baseline",
+      "optics": "exposure",
+      "seed": 920905,
+      "mode": "rgb",
+      "click_xy": [
+        233,
+        115
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "insufficient_vertical_baseline"
+      ]
+    },
+    {
+      "family": "no-baseline",
+      "optics": "exposure",
+      "seed": 920905,
+      "mode": "rgb_depth",
+      "click_xy": [
+        233,
+        115
+      ],
+      "expected": "suitable",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "cropped",
+      "optics": "clear",
+      "seed": 921000,
+      "mode": "rgb",
+      "click_xy": [
+        312,
+        105
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "footprint_outside_reference"
+      ]
+    },
+    {
+      "family": "cropped",
+      "optics": "clear",
+      "seed": 921000,
+      "mode": "rgb_depth",
+      "click_xy": [
+        312,
+        105
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "footprint_outside_reference"
+      ]
+    },
+    {
+      "family": "cropped",
+      "optics": "haze",
+      "seed": 921001,
+      "mode": "rgb",
+      "click_xy": [
+        312,
+        111
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "footprint_outside_reference"
+      ]
+    },
+    {
+      "family": "cropped",
+      "optics": "haze",
+      "seed": 921001,
+      "mode": "rgb_depth",
+      "click_xy": [
+        312,
+        111
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "footprint_outside_reference"
+      ]
+    },
+    {
+      "family": "cropped",
+      "optics": "dim",
+      "seed": 921002,
+      "mode": "rgb",
+      "click_xy": [
+        312,
+        112
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "footprint_outside_reference"
+      ]
+    },
+    {
+      "family": "cropped",
+      "optics": "dim",
+      "seed": 921002,
+      "mode": "rgb_depth",
+      "click_xy": [
+        312,
+        112
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "footprint_outside_reference"
+      ]
+    },
+    {
+      "family": "cropped",
+      "optics": "overcast",
+      "seed": 921003,
+      "mode": "rgb",
+      "click_xy": [
+        312,
+        114
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "footprint_outside_reference"
+      ]
+    },
+    {
+      "family": "cropped",
+      "optics": "overcast",
+      "seed": 921003,
+      "mode": "rgb_depth",
+      "click_xy": [
+        312,
+        114
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "footprint_outside_reference"
+      ]
+    },
+    {
+      "family": "cropped",
+      "optics": "smear",
+      "seed": 921004,
+      "mode": "rgb",
+      "click_xy": [
+        312,
+        108
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "footprint_outside_reference"
+      ]
+    },
+    {
+      "family": "cropped",
+      "optics": "smear",
+      "seed": 921004,
+      "mode": "rgb_depth",
+      "click_xy": [
+        312,
+        108
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "footprint_outside_reference"
+      ]
+    },
+    {
+      "family": "cropped",
+      "optics": "exposure",
+      "seed": 921005,
+      "mode": "rgb",
+      "click_xy": [
+        312,
+        104
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "footprint_outside_reference"
+      ]
+    },
+    {
+      "family": "cropped",
+      "optics": "exposure",
+      "seed": 921005,
+      "mode": "rgb_depth",
+      "click_xy": [
+        312,
+        104
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "footprint_outside_reference"
+      ]
+    },
+    {
+      "family": "covered",
+      "optics": "clear",
+      "seed": 921100,
+      "mode": "rgb",
+      "click_xy": [
+        234,
+        116
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "covered",
+      "optics": "clear",
+      "seed": 921100,
+      "mode": "rgb_depth",
+      "click_xy": [
+        234,
+        116
+      ],
+      "expected": "unknown",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "covered",
+      "optics": "haze",
+      "seed": 921101,
+      "mode": "rgb",
+      "click_xy": [
+        230,
+        107
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "covered",
+      "optics": "haze",
+      "seed": 921101,
+      "mode": "rgb_depth",
+      "click_xy": [
+        230,
+        107
+      ],
+      "expected": "unknown",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "covered",
+      "optics": "dim",
+      "seed": 921102,
+      "mode": "rgb",
+      "click_xy": [
+        237,
+        105
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "covered",
+      "optics": "dim",
+      "seed": 921102,
+      "mode": "rgb_depth",
+      "click_xy": [
+        237,
+        105
+      ],
+      "expected": "unknown",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "covered",
+      "optics": "overcast",
+      "seed": 921103,
+      "mode": "rgb",
+      "click_xy": [
+        233,
+        109
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "covered",
+      "optics": "overcast",
+      "seed": 921103,
+      "mode": "rgb_depth",
+      "click_xy": [
+        233,
+        109
+      ],
+      "expected": "unknown",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "covered",
+      "optics": "smear",
+      "seed": 921104,
+      "mode": "rgb",
+      "click_xy": [
+        230,
+        109
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "covered",
+      "optics": "smear",
+      "seed": 921104,
+      "mode": "rgb_depth",
+      "click_xy": [
+        230,
+        109
+      ],
+      "expected": "unknown",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "covered",
+      "optics": "exposure",
+      "seed": 921105,
+      "mode": "rgb",
+      "click_xy": [
+        234,
+        109
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "covered",
+      "optics": "exposure",
+      "seed": 921105,
+      "mode": "rgb_depth",
+      "click_xy": [
+        234,
+        109
+      ],
+      "expected": "unknown",
+      "predicted": "suitable",
+      "reasons": [
+        "observed_geometry_within_limits"
+      ]
+    },
+    {
+      "family": "sparse",
+      "optics": "clear",
+      "seed": 921200,
+      "mode": "rgb",
+      "click_xy": [
+        228,
+        114
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "sparse",
+      "optics": "clear",
+      "seed": 921200,
+      "mode": "rgb_depth",
+      "click_xy": [
+        228,
+        114
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "sparse",
+      "optics": "haze",
+      "seed": 921201,
+      "mode": "rgb",
+      "click_xy": [
+        227,
+        116
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "sparse",
+      "optics": "haze",
+      "seed": 921201,
+      "mode": "rgb_depth",
+      "click_xy": [
+        227,
+        116
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "sparse",
+      "optics": "dim",
+      "seed": 921202,
+      "mode": "rgb",
+      "click_xy": [
+        233,
+        111
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "sparse",
+      "optics": "dim",
+      "seed": 921202,
+      "mode": "rgb_depth",
+      "click_xy": [
+        233,
+        111
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "sparse",
+      "optics": "overcast",
+      "seed": 921203,
+      "mode": "rgb",
+      "click_xy": [
+        232,
+        103
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "sparse",
+      "optics": "overcast",
+      "seed": 921203,
+      "mode": "rgb_depth",
+      "click_xy": [
+        232,
+        103
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "sparse",
+      "optics": "smear",
+      "seed": 921204,
+      "mode": "rgb",
+      "click_xy": [
+        236,
+        116
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "sparse",
+      "optics": "smear",
+      "seed": 921204,
+      "mode": "rgb_depth",
+      "click_xy": [
+        236,
+        116
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "sparse",
+      "optics": "exposure",
+      "seed": 921205,
+      "mode": "rgb",
+      "click_xy": [
+        233,
+        110
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "sparse",
+      "optics": "exposure",
+      "seed": 921205,
+      "mode": "rgb_depth",
+      "click_xy": [
+        233,
+        110
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "missing",
+      "optics": "clear",
+      "seed": 921300,
+      "mode": "rgb",
+      "click_xy": [
+        237,
+        105
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "missing",
+      "optics": "clear",
+      "seed": 921300,
+      "mode": "rgb_depth",
+      "click_xy": [
+        237,
+        105
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "missing",
+      "optics": "haze",
+      "seed": 921301,
+      "mode": "rgb",
+      "click_xy": [
+        228,
+        115
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "missing",
+      "optics": "haze",
+      "seed": 921301,
+      "mode": "rgb_depth",
+      "click_xy": [
+        228,
+        115
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "missing",
+      "optics": "dim",
+      "seed": 921302,
+      "mode": "rgb",
+      "click_xy": [
+        229,
+        113
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "missing",
+      "optics": "dim",
+      "seed": 921302,
+      "mode": "rgb_depth",
+      "click_xy": [
+        229,
+        113
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "missing",
+      "optics": "overcast",
+      "seed": 921303,
+      "mode": "rgb",
+      "click_xy": [
+        229,
+        108
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "missing",
+      "optics": "overcast",
+      "seed": 921303,
+      "mode": "rgb_depth",
+      "click_xy": [
+        229,
+        108
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "missing",
+      "optics": "smear",
+      "seed": 921304,
+      "mode": "rgb",
+      "click_xy": [
+        230,
+        110
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "missing",
+      "optics": "smear",
+      "seed": 921304,
+      "mode": "rgb_depth",
+      "click_xy": [
+        230,
+        110
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "missing",
+      "optics": "exposure",
+      "seed": 921305,
+      "mode": "rgb",
+      "click_xy": [
+        230,
+        103
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    },
+    {
+      "family": "missing",
+      "optics": "exposure",
+      "seed": 921305,
+      "mode": "rgb_depth",
+      "click_xy": [
+        230,
+        103
+      ],
+      "expected": "unknown",
+      "predicted": "unknown",
+      "reasons": [
+        "unresolved_click_geometry"
+      ]
+    }
+  ]
+}
