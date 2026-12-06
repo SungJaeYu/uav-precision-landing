@@ -9,7 +9,8 @@ Use --contacts with the mission's Gazebo contact CSV (sim_time_s and collision
 metadata) to interpolate pose at actual contact time instead.
 
 Moving-pad trials require --contacts, --pad-truth (the pad model's stamped
-world ENU poses), and --pad-speed-m-s (the expected positive eastward speed).
+world ENU poses), and --pad-speed-m-s (the initial positive eastward speed).
+Use --pad-profile distance-ramps for the distance-triggered speed profile.
 An end-to-end pass also requires a verified airborne image selection of marker 7.
 
 Events CSV: sim_time_s,source,event,value. Nondecreasing timestamps.
@@ -28,6 +29,10 @@ from dataclasses import dataclass, replace
 from itertools import pairwise
 import json
 import math
+
+from flight.pad_motion import (
+    DISTANCE_RAMP_PROFILE, INITIAL_SPEED_M_S, SPEED_STATIONS, STATION_NAMES, distance_ramp_speed,
+)
 
 
 @dataclass(frozen=True)
@@ -195,7 +200,8 @@ def report(status, reason, metrics):
     return {'status': status, 'reasons': [reason], 'metrics': metrics}
 
 
-def moving_pad_motion(pad_samples, airborne_time, contact, max_gap, expected_speed, metrics):
+def moving_pad_motion(pad_samples, airborne_time, contact, max_gap, expected_speed, metrics,
+                      *, ramp_origin_x=None):
     start_index, start = interpolate_pose(pad_samples, airborne_time, max_gap)
     end_index, finish = interpolate_pose(pad_samples, contact.time, max_gap)
     if pad_samples[start_index].time > airborne_time:
@@ -218,13 +224,78 @@ def moving_pad_motion(pad_samples, airborne_time, contact, max_gap, expected_spe
         interval = after.time - before.time
         if interval > max_gap:
             raise ValueError('pad pose samples too sparse during flight')
-        expected_dx = interval * expected_speed
+        segment_speed = expected_speed
+        if ramp_origin_x is not None:
+            midpoint_distance = (before.x + after.x) / 2 - ramp_origin_x
+            segment_speed = distance_ramp_speed(midpoint_distance)
+        expected_dx = interval * segment_speed
         error = math.dist((after.x - before.x, after.y - before.y, after.z - before.z),
                           (expected_dx, 0, 0))
         if error > 0.1 * expected_dx:
             raise ValueError('measured pad segment is inconsistent with expected eastward motion '
                              f'at {before.time:.6g}–{after.time:.6g} s')
+    if ramp_origin_x is not None:
+        first_ramp_x = ramp_origin_x + SPEED_STATIONS[0][0]
+        last_ramp_x = ramp_origin_x + SPEED_STATIONS[-1][0]
+        if not start.x < first_ramp_x < last_ramp_x < trajectory[-1].x:
+            raise ValueError('precontact airborne pad poses must cover both speed ramps')
+
+        for name, (distance, _) in zip(STATION_NAMES, SPEED_STATIONS):
+            station_x = ramp_origin_x + distance
+            for before, after in pairwise(trajectory):
+                if before.x < station_x <= after.x:
+                    fraction = (station_x - before.x) / (after.x - before.x)
+                    metrics[f'pad_{name}_time_s'] = before.time + fraction * (after.time - before.time)
+                    break
+        metrics['pad_motion_profile'] = DISTANCE_RAMP_PROFILE
     return finish
+
+
+def ramp_guidance_issue(events, liftoff, contact, metrics):
+    """Check guidance state across the measured ramp windows before handoff."""
+    windows = {
+        name: (metrics[f'pad_{name}_started_time_s'], metrics[f'pad_{name}_completed_time_s'])
+        for name in ('acceleration', 'deceleration')
+    }
+    guidance_s = dict.fromkeys(windows, 0.0)
+    mode = None
+    active_since = None
+    handoff = contact
+
+    def close_guidance(stamp):
+        nonlocal active_since
+        if active_since is not None:
+            for name, (start, end) in windows.items():
+                guidance_s[name] += max(0.0, min(end, stamp) - max(start, active_since))
+            active_since = None
+
+    for event in events:
+        if event.time > contact:
+            break
+        key = event.source, event.name
+        if key == ('px4', 'mode'):
+            mode = event.value.upper()
+            if mode != 'OFFBOARD':
+                close_guidance(event.time)
+        if liftoff <= event.time and (
+            (key == ('px4', 'mode') and mode in ('LAND', 'AUTO_LAND'))
+            or (key == ('controller', 'phase') and event.value.lower() == 'land')
+        ):
+            handoff = event.time
+            break
+        if key == ('controller', 'vision_guidance'):
+            if event.value.lower() == 'false':
+                close_guidance(event.time)
+            elif liftoff <= event.time and mode == 'OFFBOARD' and active_since is None:
+                active_since = event.time
+    close_guidance(handoff)
+    metrics.update({f'pad_{name}_vision_guidance_s': duration for name, duration in guidance_s.items()})
+    if handoff <= windows['deceleration'][1]:
+        return 'pad speed ramps did not finish before the Land handoff'
+    for name, (start, end) in windows.items():
+        if not math.isclose(guidance_s[name], end - start, rel_tol=0, abs_tol=1e-9):
+            return f'vision guidance was not active throughout pad {name}'
+    return None
 
 
 def selected_pad(events, liftoff, contact, first_guidance_index, metrics):
@@ -278,8 +349,10 @@ def selected_pad(events, liftoff, contact, first_guidance_index, metrics):
     return None
 
 
-def evaluate(samples, events, limits, contact_times=None, pad_samples=None, pad_speed=None):
+def evaluate(samples, events, limits, contact_times=None, pad_samples=None, pad_speed=None,
+             pad_profile="constant"):
     metrics = {}
+    ramps = pad_profile == DISTANCE_RAMP_PROFILE
     if pad_samples is not None:
         metrics['selection_status'] = 'unverified'
     if not samples:
@@ -348,8 +421,13 @@ def evaluate(samples, events, limits, contact_times=None, pad_samples=None, pad_
     pad_x, pad_y = limits['pad_x_m'], limits['pad_y_m']
     if pad_samples is not None:
         try:
-            pad_pose = moving_pad_motion(pad_samples, samples[airborne_index].time,
-                                         contact, max_gap, pad_speed, metrics)
+            if ramps:
+                _, pad_pose = interpolate_pose(pad_samples, contact.time, max_gap)
+                metrics.update(pad_contact_x_m=pad_pose.x, pad_contact_y_m=pad_pose.y,
+                               pad_contact_z_m=pad_pose.z)
+            else:
+                pad_pose = moving_pad_motion(pad_samples, samples[airborne_index].time,
+                                             contact, max_gap, pad_speed, metrics)
         except ValueError as error:
             return report('inconclusive', f'invalid moving-pad evidence: {error}', metrics)
         pad_x, pad_y = pad_pose.x, pad_pose.y
@@ -416,12 +494,13 @@ def evaluate(samples, events, limits, contact_times=None, pad_samples=None, pad_
                 if first_guidance_index is None:
                     first_guidance_index = event_index
                 metrics['vision_guidance_time_s'] = event.time
-    if mode not in ('LAND', 'AUTO_LAND') or not used_vision:
+    guidance_handoff = mode in ('LAND', 'AUTO_LAND') and used_vision
+    if not guidance_handoff and not ramps:
         return report('inconclusive', 'missing vision-guided Offboard to PX4 Land sequence',
                       metrics)
 
     selection_issue = None
-    if pad_samples is not None:
+    if pad_samples is not None and guidance_handoff:
         selection_issue = selected_pad(events, liftoff.time, contact.time,
                                        first_guidance_index, metrics)
         if selection_issue is not None:
@@ -437,8 +516,23 @@ def evaluate(samples, events, limits, contact_times=None, pad_samples=None, pad_
         return {'status': 'fail', 'reasons': failures, 'metrics': metrics}
     if pad_samples is not None:
         metrics['physical_status'] = 'pass'
+        if not guidance_handoff:
+            return report('inconclusive', 'missing vision-guided Offboard to PX4 Land sequence',
+                          metrics)
         if selection_issue is not None:
             return report('inconclusive', f'pad selection unverified: {selection_issue}', metrics)
+        if ramps:
+            try:
+                moving_pad_motion(pad_samples, samples[airborne_index].time, contact, max_gap,
+                                  pad_speed, metrics, ramp_origin_x=limits['pad_x_m'])
+            except ValueError as error:
+                return report('inconclusive', f'invalid moving-pad evidence: {error}', metrics)
+            if events[first_guidance_index].time > metrics['pad_acceleration_started_time_s']:
+                return report('inconclusive', 'pad acceleration began before the selected pad guided flight',
+                              metrics)
+            guidance_issue = ramp_guidance_issue(events, liftoff.time, contact.time, metrics)
+            if guidance_issue is not None:
+                return report('inconclusive', guidance_issue, metrics)
     return report('pass', 'touchdown confirmed within limits', metrics)
 
 
@@ -452,7 +546,9 @@ def main():
     parser.add_argument('--config', required=True, help='JSON of predeclared acceptance limits')
     parser.add_argument('--contacts', help='CSV of Gazebo contact stamps from the mission')
     parser.add_argument('--pad-truth', help='CSV of moving-pad Gazebo world-pose samples')
-    parser.add_argument('--pad-speed-m-s', help='expected positive world-east speed for validation')
+    parser.add_argument('--pad-speed-m-s', help='expected initial positive world-east speed')
+    parser.add_argument('--pad-profile', choices=('constant', DISTANCE_RAMP_PROFILE),
+                        default='constant', help='expected eastward motion profile')
     parser.add_argument('--capture', help='JSON integrity record from the flight evidence writer')
     args = parser.parse_args()
     try:
@@ -463,7 +559,8 @@ def main():
                 raise ValueError(capture["error"] or "evidence capture incomplete")
         config = read_config(args.config)
         truth = read_truth(args.truth)
-        moving = args.pad_truth is not None or args.pad_speed_m_s is not None
+        moving = (args.pad_truth is not None or args.pad_speed_m_s is not None
+                  or args.pad_profile != "constant")
         pad_samples = pad_speed = None
         if moving:
             if not all((args.pad_truth, args.pad_speed_m_s, args.contacts)):
@@ -471,9 +568,12 @@ def main():
             pad_speed = finite_number(args.pad_speed_m_s)
             if pad_speed <= 0:
                 raise ValueError('pad speed must be positive eastward')
+            if args.pad_profile == DISTANCE_RAMP_PROFILE and pad_speed != INITIAL_SPEED_M_S:
+                raise ValueError(f'{args.pad_profile} requires --pad-speed-m-s {INITIAL_SPEED_M_S}')
             pad_samples = read_truth(args.pad_truth)
         contacts = read_contact_times(args.contacts, moving) if args.contacts is not None else None
-        result = evaluate(truth, read_events(args.events), config, contacts, pad_samples, pad_speed)
+        result = evaluate(truth, read_events(args.events), config, contacts, pad_samples, pad_speed,
+                          args.pad_profile)
     except (OSError, ValueError, TypeError, KeyError, csv.Error) as error:
         result = report('inconclusive', f'invalid capture or config: {error}', {})
     print(json.dumps(result, indent=2))

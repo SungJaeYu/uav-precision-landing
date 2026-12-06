@@ -58,6 +58,54 @@ reported for inspection. Footprint, vertical speed, PX4 landing confirmation
 and the 75 s simulation deadline use the existing landing criteria. Omit
 `SITL_PAD_SPEED_M_S` or set it to zero to generate the stationary scene.
 
+### Select a pad that accelerates and decelerates at fixed positions
+
+Run from the repository root with the SITL image and network set up as above.
+Use a fresh trial name and the tag of your local image build.
+
+```sh
+docker run --rm --init --platform linux/arm64 --network uav-landing-sitl \
+  -e SITL_PAD_PROFILE=distance-ramps -e SITL_PAD_SPEED_M_S=0.02 \
+  -e SITL_GAZEBO_SEED=42 -e SITL_GROUND_SURFACE=field \
+  -e LP_NUM_THREADS=2 -e SITL_MISSION_WALL_TIMEOUT_S=900 \
+  --mount "type=bind,src=$PWD,dst=/project,readonly" \
+  --mount "type=bind,src=$PWD/build/sitl-evidence,dst=/evidence" \
+  uav-landing-sitl moving-distance-ramps-01 --detector classical --camera-recording dense \
+  --select-pad-pixel 250 98
+```
+
+The scripted click can miss if the first airborne detection frame differs
+between runs. Check `camera/first-valid.png` and the `pad_selection` event.
+The following values define this simulation trial. Distances are eastward
+from the pad's initial center at world x = 0.48 m.
+
+| Eastward travel | Pad speed |
+| --- | --- |
+| 0 to 0.320 m | 0.020 m/s |
+| 0.320 to 0.375 m | 0.020 to 0.035 m/s at +0.0075 m/s² |
+| 0.375 to 0.450 m | 0.035 m/s |
+| 0.450 to 0.500 m | 0.035 to 0.015 m/s at −0.010 m/s² |
+| From 0.500 m onward | 0.015 m/s |
+
+A Gazebo-side process uses the pad's measured eastward position to update the
+slide velocity. The flight controller receives the same camera observations and
+PX4 telemetry as in the constant-speed trial. The logged click must select
+marker 7 and drive visual guidance before the first ramp. The scorer requires
+airborne pad poses spanning both ramps before contact and checks each
+precontact displacement against the profile (10% tolerance). Both ramps must
+complete before the landing handoff. Visual guidance must stay active through
+both ramp windows. `evaluation.json` records the four measured crossing times and guidance
+duration in each ramp. The same contact and landing limits apply. Replay the
+score using the saved evidence and profile name.
+
+```sh
+trial=build/sitl-evidence/moving-distance-ramps-01
+python3 tools/evaluate_landing.py --truth "$trial/truth.csv" --events "$trial/events.csv" \
+  --contacts "$trial/contacts.csv" --config "$trial/acceptance.json" \
+  --capture "$trial/capture.json" --pad-truth "$trial/pad_truth.csv" \
+  --pad-speed-m-s 0.02 --pad-profile "$(cat "$trial/pad-profile")"
+```
+
 ### Camera observations and fault injection
 
 The mission checks that capture timestamps strictly increase within each

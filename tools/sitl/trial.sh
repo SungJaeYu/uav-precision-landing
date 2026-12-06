@@ -54,7 +54,7 @@ out=/evidence/$1
 shift
 mkdir "$out"
 work=$(mktemp -d)
-gz_pid= px4_pid= gcs_pid= mission_pid= capture_pid=
+gz_pid= px4_pid= gcs_pid= mission_pid= capture_pid= pad_driver_pid=
 phase=setup
 kill_mission_group() {
     if [[ -n $mission_pid ]]; then
@@ -67,7 +67,7 @@ cleanup() {
     printf '%s\n' "$phase" >"$out/trial-phase"
     local pid attempt running
     local -a children=()
-    for pid in "$mission_pid" "$px4_pid" "$gcs_pid" "$gz_pid"; do
+    for pid in "$mission_pid" "$pad_driver_pid" "$px4_pid" "$gcs_pid" "$gz_pid"; do
         if [[ -n $pid ]] && kill "$pid" 2>/dev/null; then
             children+=("$pid")
         fi
@@ -114,13 +114,14 @@ export PATH="$px4/bin:$PATH"
 world=$out/landing_flight.sdf
 limits=$out/acceptance.json
 pad_speed=${SITL_PAD_SPEED_M_S:-0}
+pad_profile=${SITL_PAD_PROFILE:-constant}
 cp "$flight/acceptance.json" "$limits"
 python3 "$flight/scene.py" "$world" \
     --spawn-xy "${SITL_SPAWN_EAST_M:-0}" "${SITL_SPAWN_NORTH_M:-0}" \
     --ground-surface "${SITL_GROUND_SURFACE:-plain}" \
     --surface-moisture "${SITL_SURFACE_MOISTURE:-dry}" \
     --pad-cover "${SITL_PAD_COVER:-none}" \
-    --pad-speed-m-s "$pad_speed" \
+    --pad-speed-m-s "$pad_speed" --pad-profile "$pad_profile" \
     --site-layout "${SITL_SITE_LAYOUT:-none}" \
     --lighting "${SITL_LIGHTING:-clear}" \
     --wind-enu-m-s "${SITL_WIND_EAST_M_S:-0}" "${SITL_WIND_NORTH_M_S:-0}" "${SITL_WIND_UP_M_S:-0}"
@@ -129,7 +130,8 @@ pad_evaluation=()
 # scene.py validates the finite, nonnegative speed before either process starts.
 if python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > 0 else 1)' "$pad_speed"; then
     pad_capture=(--record-pad-truth)
-    pad_evaluation=(--pad-truth "$out/pad_truth.csv" --pad-speed-m-s "$pad_speed")
+    pad_evaluation=(--pad-truth "$out/pad_truth.csv" --pad-speed-m-s "$pad_speed"
+                    --pad-profile "$pad_profile")
 fi
 g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -I"$project/include" \
     "$project/src/landing.cpp" "$flight/decision.cpp" -o "$work/decision"
@@ -158,6 +160,13 @@ done
 if [[ $ready != true ]]; then
     echo "Gazebo clock topic missing. See $out/gazebo.log." >&2
     exit 2
+fi
+
+if [[ $pad_profile == distance-ramps ]]; then
+    printf '%s\n' "$pad_profile" >"$out/pad-profile"
+    exec_on_cpus "${SITL_GAZEBO_CPUS:-}" python3 "$flight/pad_motion.py" \
+        >"$out/pad-driver.log" 2>&1 &
+    pad_driver_pid=$!
 fi
 
 if [[ ${SITL_CAPTURE_BLACKOUT:-0} == 1 ]]; then

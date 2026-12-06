@@ -6,6 +6,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from geometry import CAMERA_MOUNT_DOWN_M
+from pad_motion import DISTANCE_RAMP_PROFILE, INITIAL_SPEED_M_S
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -13,6 +14,7 @@ WORLD = "landing_flight"
 CAMERA_TOPIC = "/landing_flight/camera"
 VEHICLE = "landing_x500"
 PAD_MODEL = "evaluation_pad"
+PAD_SLIDE_JOINT = "east_slide"
 PAD_X = 0.48
 PAD_Y = 0.32
 FIELD_ALBEDOS = {
@@ -76,9 +78,13 @@ def pad_cover_visual(pad_cover):
 
 def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear",
                 wind_enu_m_s=(0, 0, 0), surface_moisture="dry", pad_cover="none",
-                site_layout="none", pad_speed_m_s=0):
+                site_layout="none", pad_speed_m_s=0, pad_profile="constant"):
     if not isfinite(pad_speed_m_s) or pad_speed_m_s < 0:
         raise ValueError("Pad speed must be finite and nonnegative")
+    if pad_profile not in ("constant", DISTANCE_RAMP_PROFILE):
+        raise ValueError(f"Unknown pad profile: {pad_profile}")
+    if pad_profile == DISTANCE_RAMP_PROFILE and pad_speed_m_s != INITIAL_SPEED_M_S:
+        raise ValueError(f"{pad_profile} requires --pad-speed-m-s {INITIAL_SPEED_M_S}")
     if site_layout not in SITE_LAYOUTS:
         raise ValueError(f"Unknown site layout: {site_layout}")
     if pad_cover not in PAD_COVERS:
@@ -203,8 +209,8 @@ def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear",
         # clearance above the ground plane throughout the slide.
         ET.SubElement(collision, "pose").text = "0 0 0.002 0 0 0"
         collision.find("geometry/box/size").text = "1.1 1.1 0.018"
-        surface.append(ET.fromstring("""
-        <joint name="east_slide" type="prismatic">
+        surface.append(ET.fromstring(f"""
+        <joint name="{PAD_SLIDE_JOINT}" type="prismatic">
           <parent>world</parent>
           <child>platform</child>
           <axis><xyz>1 0 0</xyz></axis>
@@ -213,7 +219,7 @@ def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear",
         surface.append(ET.fromstring(f"""
         <plugin filename="gz-sim-joint-controller-system"
                 name="gz::sim::systems::JointController">
-          <joint_name>east_slide</joint_name>
+          <joint_name>{PAD_SLIDE_JOINT}</joint_name>
           <initial_velocity>{pad_speed_m_s}</initial_velocity>
         </plugin>
         """))
@@ -285,6 +291,8 @@ if __name__ == "__main__":
     parser.add_argument("--surface-moisture", choices=("dry", "wet"), default="dry")
     parser.add_argument("--pad-cover", choices=PAD_COVERS, default="none")
     parser.add_argument("--site-layout", choices=SITE_LAYOUTS, default="none")
+    parser.add_argument("--pad-profile", choices=("constant", DISTANCE_RAMP_PROFILE),
+                        default="constant", help="eastward motion profile")
     parser.add_argument("--pad-speed-m-s", type=float, default=0,
                         help="eastbound pad speed in m/s (default: stationary)")
     parser.add_argument("--wind-enu-m-s", type=float, nargs=3, default=(0, 0, 0),
@@ -296,7 +304,10 @@ if __name__ == "__main__":
         parser.error("--wind-enu-m-s must contain finite components")
     if not isfinite(args.pad_speed_m_s) or args.pad_speed_m_s < 0:
         parser.error("--pad-speed-m-s must be finite and nonnegative")
+    if args.pad_profile == DISTANCE_RAMP_PROFILE and args.pad_speed_m_s != INITIAL_SPEED_M_S:
+        parser.error(f"{args.pad_profile} requires --pad-speed-m-s {INITIAL_SPEED_M_S}")
     write_world(args.output, args.spawn_xy, ground_surface=args.ground_surface,
                 lighting=args.lighting, wind_enu_m_s=args.wind_enu_m_s,
                 surface_moisture=args.surface_moisture, pad_cover=args.pad_cover,
-                site_layout=args.site_layout, pad_speed_m_s=args.pad_speed_m_s)
+                site_layout=args.site_layout, pad_speed_m_s=args.pad_speed_m_s,
+                pad_profile=args.pad_profile)
