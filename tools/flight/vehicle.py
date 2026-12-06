@@ -7,11 +7,13 @@ import time
 from pymavlink import mavutil
 
 from px4_modes import decode_px4_mode
+from watchdog import AIRBORNE_STATE_LIFETIME_S
 
 
 MAV = mavutil.mavlink
 TELEMETRY_POLL_MAX_MESSAGES = 64
 TELEMETRY_POLL_CPU_S = 0.02
+HEARTBEAT_REQUEST_MIN_INTERVAL_S = 1.0
 
 
 class Vehicle:
@@ -22,6 +24,8 @@ class Vehicle:
         self.last_drained = self.started
         self.discard_until_drained = False
         self.resync_required = set()
+        self.can_request_resync_heartbeat = False
+        self.last_heartbeat_request = float("-inf")
         self.last_heartbeat_sent = float("-inf")
         self.received = {}
         self.heartbeat = None
@@ -72,6 +76,7 @@ class Vehicle:
         self.last_drained = now
         if self.discard_until_drained:
             self.discard_until_drained = False
+            self.can_request_resync_heartbeat = True
             missing = ",".join(sorted(self.resync_required))
             on_event("px4", "rx_resync", f"drained_batch_discarded:missing={missing}")
             return False
@@ -105,6 +110,16 @@ class Vehicle:
         if len(self.resync_required) < missing_before:
             missing = ",".join(sorted(self.resync_required))
             on_event("px4", "rx_resync", f"missing={missing}" if missing else "restored")
+        if (self.can_request_resync_heartbeat and self.resync_required == {"HEARTBEAT"}
+                and self.landed is not None
+                and now - self.received["EXTENDED_SYS_STATE"] < AIRBORNE_STATE_LIFETIME_S):
+            # Accelerate heartbeat only once the other recovery inputs have arrived.
+            # An ACK never satisfies resync, and skipped requests are not retried.
+            self.can_request_resync_heartbeat = False
+            if time.monotonic() - self.last_heartbeat_request >= HEARTBEAT_REQUEST_MIN_INTERVAL_S:
+                self.command(MAV.MAV_CMD_REQUEST_MESSAGE, MAV.MAVLINK_MSG_ID_HEARTBEAT)
+                self.last_heartbeat_request = time.monotonic()
+                on_event("px4", "rx_resync_heartbeat_requested", self.last_heartbeat_request)
         return (not self.resync_required
                 and "HEARTBEAT" in self.received and "LOCAL_POSITION_NED" in self.received)
 

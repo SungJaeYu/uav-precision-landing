@@ -207,9 +207,76 @@ class MissionApproachTest(unittest.TestCase):
                     [MAVLINK.MAV_CMD_SET_MESSAGE_INTERVAL] * 3,
                 )
 
+    def test_post_drain_heartbeat_request_bounds_the_approach_hold(self):
+        target = (4, 0, -2.8)
+        rows = [(0, 0, 0)] + [(0, 0, -2.8)] * 11 + [(1, 0, -2.8)] + [target] * 60
+        cases = (
+            ("early", 15, 16, None),
+            ("late", 15, 24, None),
+            ("missing", 15, None, "stale_px4_heartbeat"),
+            ("accepted_ack_only", 15, None, "stale_px4_heartbeat"),
+            ("unsupported_ack_only", 15, None, "stale_px4_heartbeat"),
+            ("regular_after_unsupported", 15, 24, None),
+            ("revoked", 15, 16, "px4_left_offboard"),
+            ("delayed_airborne", 17, 18, None),
+            ("undefined_airborne", None, None, "stale_px4_heartbeat"),
+            ("regular_heartbeat_first", None, 15, "px4_airborne_state_lost"),
+        )
+        for case, request_at, reply_at, fault in cases:
+            with self.subTest(case=case):
+                requests = []
+
+                def command_sent(tick, *packet):
+                    if packet[2] == MAVLINK.MAV_CMD_REQUEST_MESSAGE:
+                        self.assertEqual(packet, (1, 1, 512, 0, *(0,) * 7))
+                        requests.append(tick)
+
+                def batch(tick, messages):
+                    if tick < 13:
+                        return messages.values()
+                    if tick == 13:
+                        return [messages["heartbeat"]] * 65
+                    packets = [messages[kind] for kind in ("position", "attitude", "airborne")]
+                    if (case == "undefined_airborne"
+                            or (case in ("delayed_airborne", "regular_heartbeat_first") and tick < 17)):
+                        messages["airborne"].landed_state = MAVLINK.MAV_LANDED_STATE_UNDEFINED
+                    if tick == 16 and requests and case != "missing":
+                        result = 3 if "unsupported" in case else 0
+                        packets.append(px4_message("COMMAND_ACK", command=512, result=result))
+                    regular_heartbeat = case in ("regular_heartbeat_first", "regular_after_unsupported")
+                    if tick == reply_at and (requests or regular_heartbeat):
+                        heartbeat = messages["heartbeat"]
+                        if case == "revoked":
+                            heartbeat.custom_mode = (6 << 24) | (4 << 16)
+                        packets.append(heartbeat)
+                    return packets
+
+                evidence, vehicle, commands = self.run_mission(
+                    rows, stop=RuntimeError if fault else GuidanceStarted, fault=fault,
+                    approach_offset_ne_m=(4, 0), receive_batch=batch,
+                    on_mavlink_command=command_sent,
+                )
+                self.assertEqual(requests, [] if request_at is None else [request_at])
+                phases = [(0, "takeoff"), (11, "approach")]
+                if fault is None:
+                    phases.append((reply_at, "guidance"))
+                self.assertEqual(evidence.phase_changes, phases)
+                self.assertEqual(commands[12], (12, call(position=target)))
+                last_hold = (reply_at - 1) if reply_at is not None else 61
+                if case == "regular_heartbeat_first":
+                    last_hold = reply_at
+                self.assertEqual(commands[13:], [(tick, call(velocity=(0, 0, 0)))
+                                                 for tick in range(13, last_hold + 1)])
+                self.assertEqual(
+                    [entry.args[2] for entry in vehicle.link.mav.command_long_send.call_args_list],
+                    [MAVLINK.MAV_CMD_SET_MESSAGE_INTERVAL] * 3
+                    + [MAVLINK.MAV_CMD_REQUEST_MESSAGE] * len(requests),
+                )
+
     def run_mission(self, rows, *, stop=GuidanceStarted, fault=None, override=None,
                     lock_delay=0, entry_frame_check=False, wall_interval_s=0.05, receive_age_s=0,
-                    tick_overrides=None, receive_batch=None, cpu_overrun_tick=None, **options):
+                    tick_overrides=None, receive_batch=None, cpu_overrun_tick=None,
+                    on_mavlink_command=None, **options):
         index = 0
         delayed_s = 0
         commands = []
@@ -222,6 +289,8 @@ class MissionApproachTest(unittest.TestCase):
         gazebo = Mock(lock=Lock(), reset=False)
         vehicle_type = load_vehicle()
         vehicle = vehicle_type()
+        if on_mavlink_command is not None:
+            vehicle.link.mav.command_long_send.side_effect = lambda *args: on_mavlink_command(index, *args)
         incoming = deque()
         if receive_batch is None:
             vehicle.attitude = (0, 0, 0)

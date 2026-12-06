@@ -37,7 +37,7 @@ from perception_worker import PerceptionWorker, create_detector
 from scene import CAMERA_TOPIC, PAD_CONTACT_TOPIC, ROOT, VEHICLE, WORLD
 from vehicle import Vehicle
 from watchdog import (
-    DEFAULT_DECISION_TIMEOUT_S, DEFAULT_EXECUTION_LEASE_S,
+    AIRBORNE_STATE_LIFETIME_S, DEFAULT_DECISION_TIMEOUT_S, DEFAULT_EXECUTION_LEASE_S,
     OBSERVATION_LIFETIME_NS, DecisionBridge, LeaseExpiration, VelocityWatchdog,
     drain_after_shutdown, guidance_fault, telemetry_deadlines, telemetry_freshness_fault,
 )
@@ -57,7 +57,6 @@ TERMINAL_APPROACH_SPEED_M_S = 0.16
 LAND_HANDOFF_DWELL_NS = 300_000_000
 LAND_HANDOFF_MIN_DISTINCT_FRAMES = 3
 ATTITUDE_LIFETIME_S = 0.2
-AIRBORNE_STATE_LIFETIME_S = 0.5
 DISARM_CONFIRMATION_GRACE_S = 5.0
 PX4_LAND_MODES = ("LAND", "AUTO_LAND")
 GROUND_SETTLE_DWELL_MS = 1000

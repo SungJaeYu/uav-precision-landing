@@ -18,6 +18,7 @@ LeaseExpiration = namedtuple("LeaseExpiration", (
 
 DEFAULT_EXECUTION_LEASE_S = 0.20
 DEFAULT_DECISION_TIMEOUT_S = 0.10
+AIRBORNE_STATE_LIFETIME_S = 0.5
 
 
 class DecisionBridge:

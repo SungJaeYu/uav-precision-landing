@@ -96,6 +96,14 @@ messages are accepted and ends with `restored` once heartbeat, local
 position, and attitude have all been accepted. A new incomplete batch
 restarts recovery and requires all three messages again. Flight commands
 still require the mission's separate freshness and authority checks.
+If clean polls recover position and attitude and provide a fresh landed
+state while heartbeat is still missing, the companion gets one opportunity
+to send MAVLink `REQUEST_MESSAGE` for `HEARTBEAT`. A one-second cooldown
+applies across recovery episodes. Look for `rx_resync_heartbeat_requested`
+in `events.csv`. If the request is skipped, unsupported, or unanswered,
+recovery continues with the regular heartbeat stream and the existing hold
+and abort checks.
+A command acknowledgement cannot satisfy the heartbeat requirement.
 
 ### Functional tests on a shared VM
 

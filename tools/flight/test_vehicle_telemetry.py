@@ -14,7 +14,8 @@ from watchdog import VelocityWatchdog
 def load_vehicle():
     pymavlink = ModuleType("pymavlink")
     pymavlink.mavutil = SimpleNamespace(
-        mavlink=SimpleNamespace(MAV_MODE_FLAG_SAFETY_ARMED=128),
+        mavlink=SimpleNamespace(MAV_MODE_FLAG_SAFETY_ARMED=128, MAV_CMD_REQUEST_MESSAGE=512,
+                                MAVLINK_MSG_ID_HEARTBEAT=0),
         mavlink_connection=Mock(),
         mode_string_v10=lambda _: "OFFBOARD",
     )
@@ -189,6 +190,45 @@ class VehicleTelemetryTest(unittest.TestCase):
             discard, drained, call("px4", "rx_resync", "missing=HEARTBEAT,LOCAL_POSITION_NED"),
             discard, drained,
         ])
+
+    def test_heartbeat_request_cooldown_does_not_retry_within_an_episode(self):
+        vehicle = self.vehicle
+        heartbeat = SimpleNamespace(**vars(attitude(0)))
+        heartbeat.get_type = lambda: "HEARTBEAT"
+        heartbeat.custom_mode = 0
+        heartbeat.base_mode = 0
+        position = SimpleNamespace(**vars(attitude(0)))
+        position.get_type = lambda: "LOCAL_POSITION_NED"
+        airborne = SimpleNamespace(**vars(attitude(0)))
+        airborne.get_type = lambda: "EXTENDED_SYS_STATE"
+        airborne.landed_state = 2
+        clean = [position, attitude(1), airborne]
+        mav = SimpleNamespace(MAV_MODE_FLAG_SAFETY_ARMED=128, MAV_CMD_REQUEST_MESSAGE=512,
+                              MAVLINK_MSG_ID_HEARTBEAT=0, MAV_LANDED_STATE_UNDEFINED=0,
+                              MAV_LANDED_STATE_ON_GROUND=1)
+
+        def poll(offset, messages, *, backlog=False):
+            now = self.tick + offset
+            vehicle.last_heartbeat_sent = now
+            vehicle.link.recv_match.side_effect = iter(messages)
+            vehicle.link.select.return_value = backlog
+            with (patch.dict(vehicle.poll.__globals__, MAV=mav),
+                  patch("time.monotonic", return_value=now),
+                  patch("time.thread_time", return_value=0)):
+                return vehicle.poll(now, self.on_event)
+
+        for start in (0.05, 0.20, 1.45):
+            self.assertFalse(poll(start, [attitude(1)] * 64, backlog=True))
+            self.assertFalse(poll(start + 0.05, [heartbeat, *clean, None]))
+            self.assertFalse(poll(start + 0.10, [*clean, None]))
+            if start == 0.20:
+                self.assertFalse(poll(1.40, [*clean, None]))
+        self.assertTrue(poll(1.60, [heartbeat, *clean, None]))
+        self.assertEqual(vehicle.link.mav.command_long_send.call_args_list,
+                         [call(1, 1, 512, 0, *(0,) * 7)] * 2)
+        requests = [entry.args[2] for entry in self.on_event.call_args_list
+                    if entry.args[1] == "rx_resync_heartbeat_requested"]
+        self.assertEqual(requests, [self.tick + (start + 0.10) for start in (0.05, 1.45)])
 
     def test_mission_holds_on_backlog_and_requires_fresh_alignment_to_resume(self):
         for persistent in (False, True):
