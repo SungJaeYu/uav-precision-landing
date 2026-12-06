@@ -9,13 +9,19 @@ import time
 
 
 class EvidenceWriter:
-    def __init__(self, output, capacity=256):
+    def __init__(self, output, capacity=256, camera_recording="sampled"):
         self.output = output
         self.jobs = Queue(maxsize=capacity)
         self.camera_slots = BoundedSemaphore(2)
         self.stopping = Event()
         self.streams = []
         self.error = None
+        self.camera_recording = camera_recording
+        self.camera_callback_advances = 0
+        self.camera_snapshot_frames = 0
+        self.camera_eligible_frames = 0
+        self.camera_admitted = 0
+        self.camera_saved = 0
         self.camera_dropped = 0
 
     def __enter__(self):
@@ -35,6 +41,8 @@ class EvidenceWriter:
             return False
         try:
             self.jobs.put_nowait((write, args, camera))
+            if camera:
+                self.camera_admitted += 1
             return True
         except Full:
             if camera:
@@ -52,6 +60,8 @@ class EvidenceWriter:
                 continue
             try:
                 write(*args)
+                if camera:
+                    self.camera_saved += 1
             except Exception as error:
                 if self.error is None:
                     self.error = f"evidence write failed: {error}"
@@ -70,6 +80,12 @@ class EvidenceWriter:
         if self.thread.is_alive():
             self.error = self.error or "evidence writer did not finish"
         status = {"complete": self.error is None, "error": self.error,
+                  "camera_recording": self.camera_recording,
+                  "camera_callback_advances": self.camera_callback_advances,
+                  "camera_snapshot_frames": self.camera_snapshot_frames,
+                  "camera_eligible_frames": self.camera_eligible_frames,
+                  "camera_admitted": self.camera_admitted,
+                  "camera_saved": self.camera_saved,
                   "camera_dropped": self.camera_dropped}
         (self.output / "capture.json").write_text(json.dumps(status, indent=2) + "\n")
 

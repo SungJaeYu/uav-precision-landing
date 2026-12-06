@@ -43,7 +43,25 @@ class EvidenceWriterTest(unittest.TestCase):
                     release.set()
             status = json.loads((output / "capture.json").read_text())
             self.assertFalse(status["complete"])
+            self.assertEqual(status["camera_admitted"], 2)
+            self.assertEqual(status["camera_saved"], 2)
             self.assertEqual(status["camera_dropped"], 1)
+
+    def test_failed_camera_write_is_admitted_without_being_saved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+
+            def failed_write():
+                raise OSError("write failed")
+
+            with EvidenceWriter(output, camera_recording="dense") as sink:
+                self.assertTrue(sink.submit(failed_write, camera=True))
+            status = json.loads((output / "capture.json").read_text())
+            self.assertFalse(status["complete"])
+            self.assertEqual(status["error"], "evidence write failed: write failed")
+            self.assertEqual(status["camera_admitted"], 1)
+            self.assertEqual(status["camera_saved"], 0)
+            self.assertEqual(status["camera_dropped"], 0)
 
 
 class ControlTimingTest(unittest.TestCase):

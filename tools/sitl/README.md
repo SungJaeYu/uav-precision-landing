@@ -163,11 +163,41 @@ simulation timestamps. `capture.json` records capture integrity and dropped
 optional camera samples. Missing or incomplete integrity evidence prevents
 the trial wrapper from reporting a pass.
 
+### Camera recording and replay
+
+The default `--camera-recording sampled` requests an image roughly every third
+of a simulation second plus the first valid detection. For a denser replay,
+append `--camera-recording dense` to the trial command. Dense mode attempts
+each distinct capture available to the evidence writer once. In guidance this
+requires a completed perception result. A frame can be recorded even when its
+result says that the pad is absent. The injected blackout suppresses that
+input. Both modes share a bounded asynchronous writer with two camera slots.
+
+Use `capture.json` and `frames.csv` to compare the two modes.
+
+| Field | What it counts |
+| --- | --- |
+| `camera_callback_advances` | Positive simulation capture timestamps that advance the run's timestamp watermark in the Gazebo camera callback |
+| `camera_snapshot_frames` | Frame IDs assigned when the mission consumes a new camera snapshot |
+| `camera_eligible_frames` | Distinct advancing capture timestamps offered for recording |
+| `camera_admitted`, `camera_saved` | Camera jobs admitted to the writer and successfully written, respectively |
+| `camera_dropped` | Optional recording jobs refused because the camera slots or writer queue were full |
+
+For image density, count distinct `captured_sim_s` values in `frames.csv`.
+Sampled mode can also save an already recorded capture as `first-valid.png`.
+Dense mode names its first newly admitted valid capture `first-valid.png`.
+The callback counter describes images received in this process. The Gazebo
+camera is configured for 20 Hz.
+
 To render the saved camera frames and flight telemetry, install ImageMagick
-and ffmpeg on the host.
+and ffmpeg on the host. Choose `--fps 20` to sample the timeline 20 times per
+simulation second. The default is 4 fps. The MP4 uses the chosen rate. Each
+camera image keeps its capture timestamp. The replay marks a suppressed input
+during blackout and waits for a recorded post-blackout image before displaying
+the camera view again.
 
 ```sh
 python3 tools/flight/report.py --mission "$trial" \
   --config "$trial/acceptance.json" --evaluation "$trial/evaluation.json" \
-  --out "$trial/replay"
+  --out "$trial/replay" --fps 20
 ```

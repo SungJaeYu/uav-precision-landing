@@ -1,7 +1,10 @@
 """Exercise the normal mission entry point without the SITL transport bindings."""
 
 from contextlib import contextmanager, nullcontext
+from dataclasses import make_dataclass
 from importlib.util import module_from_spec, spec_from_file_location
+from io import StringIO
+import json
 from pathlib import Path
 from queue import Empty
 import sys
@@ -54,7 +57,7 @@ class MissionPerceptionTest(unittest.TestCase):
                         "--detector", detector]
                 if model:
                     args.extend(["--model", str(model), "--execution-lease-s", "5.0",
-                                 "--decision-timeout-s", "1.0"])
+                                 "--decision-timeout-s", "1.0", "--camera-recording", "dense"])
                 execution_lease_s, decision_timeout_s = (5.0, 1.0) if model else (0.2, 0.1)
                 latest = {"valid": True}
                 requests = Mock()
@@ -94,7 +97,8 @@ class MissionPerceptionTest(unittest.TestCase):
                     patch.object(PerceptionWorker, "_start", start),
                     patch.object(PerceptionWorker, "_close"),
                     patch("perception_worker.time", SimpleNamespace(monotonic=lambda: 0.0)),
-                    patch.object(mission, "Gazebo"),
+                    patch.object(mission, "Gazebo", return_value=Mock(
+                        camera_counts=Mock(return_value=(12, 10)))),
                     patch.object(mission, "DecisionBridge", return_value=nullcontext()) as bridge,
                     patch.object(mission, "run", side_effect=run) as run_mission,
                 ):
@@ -103,3 +107,69 @@ class MissionPerceptionTest(unittest.TestCase):
                 starts.assert_called_once_with(mission.create_detector, model)
                 bridge.assert_called_once_with(Path("decision").resolve(), timeout=decision_timeout_s)
                 run_mission.assert_called_once()
+                capture = json.loads((Path(output) / "capture.json").read_text())
+                self.assertTrue(capture["complete"])
+                self.assertEqual(capture["camera_recording"], "dense" if model else "sampled")
+                self.assertEqual(capture["camera_callback_advances"], 12)
+                self.assertEqual(capture["camera_snapshot_frames"], 10)
+
+
+class MissionCameraRecordingTest(unittest.TestCase):
+    def test_counts_advancing_callbacks_and_mission_snapshots_separately(self):
+        with load_mission() as mission:
+            frame_type = make_dataclass("Frame", [
+                "run_id", "epoch", "frame_id", "captured_ns", "received_ns", "clock",
+            ])
+            with patch.object(mission, "Node"), patch.object(mission, "Frame", frame_type):
+                gazebo = mission.Gazebo()
+                gazebo.clock_ns = 4
+
+                def offer(stamp):
+                    gazebo.on_image(SimpleNamespace(header=SimpleNamespace(
+                        stamp=SimpleNamespace(sec=0, nsec=stamp))))
+
+                for stamp in (0, 1, 3, 3, 2):
+                    offer(stamp)
+                self.assertEqual(gazebo.snapshot()[1][0].captured_ns, 3)
+                self.assertEqual(gazebo.snapshot()[1][0].frame_id, 1)
+                self.assertEqual(gazebo.camera_counts(), (2, 1))
+                gazebo.restart_image_epoch()
+                offer(4)
+                self.assertEqual(gazebo.snapshot()[1][0].frame_id, 2)
+                self.assertEqual(gazebo.camera_counts(), (3, 2))
+
+    def test_dense_attempts_each_distinct_frame_once_and_never_duplicates_first_valid(self):
+        self.check_recording("dense", [True, False, True, True], [
+            (1, "0000001.jpg"), (2, "first-valid.png"), (3, "first-valid.png"), (4, "0000004.jpg"),
+        ])
+
+    def test_default_sampling_can_save_previously_sampled_frame_as_first_valid(self):
+        self.check_recording("sampled", [True, True, True], [
+            (1, "0000001.jpg"), (1, "first-valid.png"), (4, "0000004.jpg"),
+        ])
+
+    def check_recording(self, mode, admissions, expected_paths):
+        with load_mission() as mission, TemporaryDirectory() as output:
+            sink = mission.EvidenceWriter(Path(output), camera_recording=mode)
+            evidence = mission.Evidence(sink, *(StringIO() for _ in range(8)), Path(output))
+            attitude = (0.0, 0.1, 0.2)
+
+            def offer(frame_id, stamp, valid=False):
+                frame = SimpleNamespace(frame_id=frame_id, captured_ns=stamp)
+                evidence.camera((frame, 0.0, None), attitude, "guidance", valid=valid)
+
+            with patch.object(sink, "submit", side_effect=admissions) as submit:
+                offer(1, 10)
+                offer(1, 10, valid=True)
+                offer(5, 10, valid=True)
+                offer(2, 20, valid=mode == "dense")
+                offer(2, 20, valid=True)
+                offer(2, 20, valid=True)
+                offer(3, 30, valid=True)
+                offer(4, mission.NANOSECONDS)
+                offer(1, 10, valid=True)
+
+            self.assertEqual(sink.camera_eligible_frames, 4)
+            self.assertEqual([(call.args[3].frame_id, call.args[2].name)
+                              for call in submit.call_args_list], expected_paths)
+            self.assertTrue(evidence.saved_first_valid)

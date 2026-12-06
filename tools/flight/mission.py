@@ -64,6 +64,8 @@ class Gazebo:
         self.images = ImageMailbox()
         self.last_image = None
         self.frame_id = 0
+        self.last_callback_capture_ns = 0
+        self.camera_callback_advances = 0
         self.image_epoch = 0
         self.truth = deque(maxlen=500)
         self.last_truth_ns = -1
@@ -91,8 +93,15 @@ class Gazebo:
     def on_image(self, message):
         with self.lock:
             stamp = stamp_ns(message.header.stamp)
+            if stamp > self.last_callback_capture_ns:
+                self.camera_callback_advances += 1
+                self.last_callback_capture_ns = stamp
             frame = Frame(1, self.image_epoch, 0, stamp, max(stamp, self.clock_ns), "simulation")
             self.images.offer((frame, time.monotonic(), message), self.clock_ns)
+
+    def camera_counts(self):
+        with self.lock:
+            return self.camera_callback_advances, self.frame_id
 
     def restart_image_epoch(self):
         with self.lock:
@@ -168,7 +177,8 @@ class Evidence:
         self.output = out
         self.frame_dir = out / "camera"
         self.frame_dir.mkdir(exist_ok=True)
-        self.last_saved_frame_ns = -NANOSECONDS
+        self.last_eligible_capture_ns = 0
+        self.last_attempted_capture_ns = -NANOSECONDS
         self.saved_first_valid = False
         self.truth.writerow(["sim_time_s", "x_m", "y_m", "z_m"])
         self.events.writerow(["sim_time_s", "source", "event", "value"])
@@ -193,16 +203,26 @@ class Evidence:
 
     def camera(self, image, attitude, phase, valid=False):
         frame, _, message = image
-        save_periodic = frame.captured_ns - self.last_saved_frame_ns >= NANOSECONDS // 3
-        save_first_valid = valid and not self.saved_first_valid
-        if not save_periodic and not save_first_valid:
+        # The simulation capture stamp identifies an image even if the
+        # mailbox assigns it another frame ID after a camera epoch restart.
+        captured_ns = frame.captured_ns
+        if captured_ns > self.last_eligible_capture_ns:
+            self.sink.camera_eligible_frames += 1
+            self.last_eligible_capture_ns = captured_ns
+        dense = self.sink.camera_recording == "dense"
+        if dense and (captured_ns <= 0 or captured_ns < self.last_eligible_capture_ns
+                      or captured_ns <= self.last_attempted_capture_ns):
             return
+        save_periodic = captured_ns - self.last_attempted_capture_ns >= NANOSECONDS // 3
+        save_first_valid = valid and not self.saved_first_valid
+        if not dense and not save_periodic and not save_first_valid:
+            return
+        self.last_attempted_capture_ns = captured_ns
         path = self.frame_dir / (
             "first-valid.png" if save_first_valid else f"{frame.frame_id:07d}.jpg"
         )
         saved = self.sink.submit(self._write_camera, message, path, frame, attitude, phase,
                                  camera=True)
-        self.last_saved_frame_ns = frame.captured_ns
         self.saved_first_valid |= save_first_valid and saved
 
     def _write_camera(self, message, path, frame, attitude, phase):
@@ -244,7 +264,9 @@ def log_expirations(watchdog, evidence):
         evidence.lease.writerow([sim_s, *expiration])
 
 
-def finish_evidence(watchdog, evidence):
+def finish_evidence(watchdog, evidence, gazebo):
+    (evidence.sink.camera_callback_advances,
+     evidence.sink.camera_snapshot_frames) = gazebo.camera_counts()
     if evidence.sink.error:
         return
     if watchdog.expired:
@@ -644,6 +666,8 @@ def main():
     parser.add_argument("--decision", required=True, type=Path)
     parser.add_argument("--detector", choices=("classical", "learned"), default="classical")
     parser.add_argument("--model", type=Path, help="learned ONNX model with a sibling JSON manifest")
+    parser.add_argument("--camera-recording", choices=("sampled", "dense"), default="sampled",
+                        help="sample camera evidence or queue every eligible distinct frame")
     parser.add_argument("--execution-lease-s", type=float, default=DEFAULT_EXECUTION_LEASE_S,
                         help="maximum time between velocity intent publications")
     parser.add_argument("--decision-timeout-s", type=float, default=DEFAULT_DECISION_TIMEOUT_S,
@@ -682,12 +706,13 @@ def main():
             args.out / "frames.csv").open("x") as frames, (
             args.out / "safety.csv").open("x") as safety, (
             args.out / "control-timing.csv").open("x") as timing, (
-            args.out / "lease-timing.csv").open("x") as lease, EvidenceWriter(args.out) as sink:
+            args.out / "lease-timing.csv").open("x") as lease, EvidenceWriter(
+                args.out, camera_recording=args.camera_recording) as sink:
         evidence = Evidence(sink, truth, events, decisions, contacts, frames, safety, timing,
                             lease, args.out)
         watchdog = VelocityWatchdog(vehicle.setpoint, lease_s=args.execution_lease_s,
                                     control_timing=evidence.timing)
-        with drain_after_shutdown(watchdog, lambda: finish_evidence(watchdog, evidence)):
+        with drain_after_shutdown(watchdog, lambda: finish_evidence(watchdog, evidence, gazebo)):
             evidence.event("controller", "detector", args.detector)
             evidence.event("controller", "land_handoff_height_m", LAND_HANDOFF_HEIGHT_M)
             evidence.event("watchdog", "execution_lease_s", args.execution_lease_s)
