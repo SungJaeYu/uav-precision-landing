@@ -119,6 +119,7 @@ python3 "$flight/scene.py" "$world" \
     --ground-surface "${SITL_GROUND_SURFACE:-plain}" \
     --surface-moisture "${SITL_SURFACE_MOISTURE:-dry}" \
     --pad-cover "${SITL_PAD_COVER:-none}" \
+    --site-layout "${SITL_SITE_LAYOUT:-none}" \
     --lighting "${SITL_LIGHTING:-clear}" \
     --wind-enu-m-s "${SITL_WIND_EAST_M_S:-0}" "${SITL_WIND_NORTH_M_S:-0}" "${SITL_WIND_UP_M_S:-0}"
 g++ -std=c++20 -O2 -Wall -Wextra -Wpedantic -I"$project/include" \

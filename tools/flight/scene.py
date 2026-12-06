@@ -20,6 +20,7 @@ FIELD_ALBEDOS = {
 }
 GROUND_SURFACES = ("plain", "concrete", "grass", *FIELD_ALBEDOS)
 LIGHTING = ("clear", "overcast")
+SITE_LAYOUTS = ("none", "test-yard")
 PAD_COVER_ROUGHNESS = {
     "wet": 0.20, "snow": 0.93, "snow-light": 0.93, "snow-full": 0.93, "leaves": 0.85,
 }
@@ -73,7 +74,10 @@ def pad_cover_visual(pad_cover):
 
 
 def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear",
-                wind_enu_m_s=(0, 0, 0), surface_moisture="dry", pad_cover="none"):
+                wind_enu_m_s=(0, 0, 0), surface_moisture="dry", pad_cover="none",
+                site_layout="none"):
+    if site_layout not in SITE_LAYOUTS:
+        raise ValueError(f"Unknown site layout: {site_layout}")
     if pad_cover not in PAD_COVERS:
         raise ValueError(f"Unknown pad cover: {pad_cover}")
     if surface_moisture not in ("dry", "wet"):
@@ -190,6 +194,9 @@ def write_world(path, spawn_xy=(0, 0), ground_surface="plain", lighting="clear",
     if pad_cover != "none":
         surface.find("link").append(pad_cover_visual(pad_cover))
     world.append(surface)
+    if site_layout == "test-yard":
+        site = ET.SubElement(world, "include")
+        ET.SubElement(site, "uri").text = "model://test_yard"
 
     fixture = world.find("model[@name='downward_camera']")
     camera = fixture.find("link/sensor")
@@ -253,6 +260,7 @@ if __name__ == "__main__":
     parser.add_argument("--lighting", choices=LIGHTING, default="clear")
     parser.add_argument("--surface-moisture", choices=("dry", "wet"), default="dry")
     parser.add_argument("--pad-cover", choices=PAD_COVERS, default="none")
+    parser.add_argument("--site-layout", choices=SITE_LAYOUTS, default="none")
     parser.add_argument("--wind-enu-m-s", type=float, nargs=3, default=(0, 0, 0),
                         metavar=("EAST", "NORTH", "UP"))
     args = parser.parse_args()
@@ -262,4 +270,5 @@ if __name__ == "__main__":
         parser.error("--wind-enu-m-s must contain finite components")
     write_world(args.output, args.spawn_xy, ground_surface=args.ground_surface,
                 lighting=args.lighting, wind_enu_m_s=args.wind_enu_m_s,
-                surface_moisture=args.surface_moisture, pad_cover=args.pad_cover)
+                surface_moisture=args.surface_moisture, pad_cover=args.pad_cover,
+                site_layout=args.site_layout)

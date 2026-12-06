@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 import xml.etree.ElementTree as ET
 
-from scene import PAD_COVERS, ROOT, write_world
+from scene import PAD_COVERS, PAD_X, PAD_Y, ROOT, write_world
 
 
 GROUND_LINK = "world/model[@name='ground']/link"
@@ -179,6 +179,65 @@ class FlightSceneTest(unittest.TestCase):
             write_world(None, lighting="night")
         with self.assertRaisesRegex(ValueError, "Unknown pad cover"):
             write_world(None, pad_cover="mud")
+        with self.assertRaisesRegex(ValueError, "Unknown site layout"):
+            write_world(None, site_layout="park")
+
+    def test_yard_is_opt_in_and_independent_of_surface_and_weather(self):
+        with TemporaryDirectory() as directory:
+            baseline = Path(directory) / "baseline.sdf"
+            selected = Path(directory) / "selected.sdf"
+            default = Path(directory) / "default.sdf"
+            scene = ROOT / "tools/flight/scene.py"
+            for surface, lighting, moisture, cover in (
+                ("plain", "clear", "dry", "none"),
+                ("field-snow", "overcast", "wet", "snow-light"),
+            ):
+                with self.subTest(surface=surface):
+                    write_world(default, ground_surface=surface, lighting=lighting,
+                                surface_moisture=moisture, pad_cover=cover)
+                    command = [
+                        sys.executable, str(scene), str(baseline),
+                        "--ground-surface", surface, "--lighting", lighting,
+                        "--surface-moisture", moisture, "--pad-cover", cover,
+                        "--site-layout", "none",
+                    ]
+                    subprocess.run(command, check=True, cwd=directory)
+                    self.assertEqual(baseline.read_bytes(), default.read_bytes())
+                    command[2] = str(selected)
+                    command[-1] = "test-yard"
+                    subprocess.run(command, check=True, cwd=directory)
+                    tree = ET.parse(selected)
+                    world = tree.find("world")
+                    site = world.find("include")
+                    self.assertEqual(site.findtext("uri"), "model://test_yard")
+                    world.remove(site)
+                    self.assertEqual(ET.tostring(tree.getroot()),
+                                     ET.tostring(ET.parse(baseline).getroot()))
+
+    def test_yard_assets_are_visual_only_and_apron_clears_the_landing_pad(self):
+        models = ROOT / "sim/pad"
+        yard = models / "test_yard"
+        config = ET.parse(yard / "model.config")
+        model = ET.parse(yard / config.findtext("sdf")).find("model")
+        self.assertEqual(model.findtext("static"), "true")
+        for element in ("collision", "sensor", "plugin"):
+            self.assertFalse(model.findall(f".//{element}"))
+        for element in ("uri", "albedo_map"):
+            for asset in model.findall(f".//{element}"):
+                self.assertTrue(asset.text.startswith("model://test_yard/"))
+                self.assertTrue((models / asset.text.removeprefix("model://")).is_file())
+
+        apron = model.find(".//visual[@name='pad_apron']")
+        mesh_uri = apron.findtext("geometry/mesh/uri")
+        mesh = models / mesh_uri.removeprefix("model://")
+        vertices = [tuple(map(float, row.split()[1:])) for row in mesh.read_text().splitlines()
+                    if row.startswith("v ")]
+        self.assertEqual(len(vertices), 16)
+        for index in range(0, len(vertices), 4):
+            x, y, z = zip(*vertices[index:index + 4])
+            self.assertTrue(all(0 < height < .009 for height in z))
+            self.assertTrue(max(x) < PAD_X - .55 or min(x) > PAD_X + .55
+                            or max(y) < PAD_Y - .55 or min(y) > PAD_Y + .55)
 
     def test_pad_covers_change_only_the_fixed_platform_visual(self):
         with TemporaryDirectory() as directory:
