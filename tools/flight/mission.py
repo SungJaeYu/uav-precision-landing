@@ -28,7 +28,8 @@ from perception_worker import PerceptionWorker, create_detector
 from scene import CAMERA_TOPIC, PAD_CONTACT_TOPIC, ROOT, VEHICLE, WORLD
 from vehicle import Vehicle
 from watchdog import (
-    OBSERVATION_LIFETIME_NS, DecisionBridge, VelocityWatchdog, frame_rejection, guidance_fault,
+    OBSERVATION_LIFETIME_NS, DecisionBridge, LeaseExpiration, VelocityWatchdog,
+    drain_after_shutdown, frame_rejection, guidance_fault,
 )
 
 sys.path.insert(0, str(ROOT))
@@ -134,7 +135,7 @@ class Gazebo:
 
 
 class Evidence:
-    def __init__(self, sink, truth, events, decisions, contacts, frames, safety, timing, out):
+    def __init__(self, sink, truth, events, decisions, contacts, frames, safety, timing, lease, out):
         self.sink = sink
         self.truth = sink.csv(truth)
         self.events = sink.csv(events)
@@ -143,6 +144,8 @@ class Evidence:
         self.frames = sink.csv(frames)
         self.safety = sink.csv(safety)
         self.timing = ControlTiming(sink.csv(timing))
+        self.lease = sink.csv(lease)
+        self.lease.writerow(["recorded_sim_s", *LeaseExpiration._fields])
         self.output = out
         self.frame_dir = out / "camera"
         self.frame_dir.mkdir(exist_ok=True)
@@ -211,10 +214,22 @@ def raw_observation(observer, image, attitude):
 def log_expirations(watchdog, evidence):
     while True:
         try:
-            reason, stamp = watchdog.expirations.get_nowait()
+            expiration = watchdog.expirations.get_nowait()
         except Empty:
             return
-        evidence.safety.writerow([evidence.clock_ns / NANOSECONDS, stamp, reason, 0])
+        sim_s = evidence.clock_ns / NANOSECONDS
+        if expiration.zero_send_returned_s is not None:
+            evidence.safety.writerow([sim_s, expiration.decision_s, expiration.cause, 0])
+        evidence.lease.writerow([sim_s, *expiration])
+
+
+def finish_evidence(watchdog, evidence):
+    if evidence.sink.error:
+        return
+    if watchdog.expired:
+        evidence.event("watchdog", "velocity_intent_expired", "true")
+    evidence.timing.flush()
+    log_expirations(watchdog, evidence)
 
 
 def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blackout_s, injected_fault):
@@ -244,10 +259,12 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
     reached_deadline = False
     while time.monotonic() - wall_started < 180:
         tick = time.monotonic()
+        evidence.timing.start("snapshot", tick, tick)
         now_ns, image, truth, contacts, reset, capture_gap = gazebo.snapshot()
         evidence.timing.begin(tick, now_ns / NANOSECONDS, phase)
         evidence.timing.mark("snapshot", tick)
         queue_started = time.monotonic()
+        evidence.timing.start("evidence_queue", queue_started)
         if capture_gap:
             evidence.sink.error = "Gazebo truth or contact capture buffer overflow"
             raise RuntimeError(evidence.sink.error)
@@ -399,7 +416,8 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
                 injected = True
                 evidence.event("controller", "fault_injected", injected_fault)
                 if injected_fault == "stalled_guidance":
-                    time.sleep(watchdog.lease_s * 2)
+                    with evidence.timing.measure("injected_stall"):
+                        time.sleep(watchdog.lease_s * 2)
                 elif injected_fault == "exited_bridge":
                     bridge.process.kill()
                     bridge.process.wait()
@@ -525,29 +543,26 @@ def main():
             args.out / "contacts.csv").open("x") as contacts, (
             args.out / "frames.csv").open("x") as frames, (
             args.out / "safety.csv").open("x") as safety, (
-            args.out / "control-timing.csv").open("x") as timing, EvidenceWriter(args.out) as sink, (
-            VelocityWatchdog(vehicle.setpoint)) as watchdog:
-        evidence = Evidence(sink, truth, events, decisions, contacts, frames, safety, timing, args.out)
-        evidence.event("controller", "detector", args.detector)
-        evidence.event("controller", "land_handoff_height_m", LAND_HANDOFF_HEIGHT_M)
-        try:
-            if isinstance(observer, PerceptionWorker) and not observer.ready(timeout=5):
-                raise RuntimeError("initial perception worker did not start")
-            run(gazebo, vehicle, observer, bridge, watchdog, evidence,
-                limits["timeout_s"] + 1.0, args.blackout_s, args.inject_fault)
-        except Exception:
-            if (vehicle.armed and vehicle.mode == "OFFBOARD"
-                    and evidence.states.get(("controller", "phase")) != "passive_stream_loss"):
-                watchdog.hold()
-                if not sink.error:
-                    evidence.event("watchdog", "zero_velocity_on_abort", "true")
-            if watchdog.expired and not sink.error:
-                evidence.event("watchdog", "velocity_intent_expired", "true")
-            raise
-        finally:
-            if not sink.error:
-                evidence.timing.flush()
-                log_expirations(watchdog, evidence)
+            args.out / "control-timing.csv").open("x") as timing, (
+            args.out / "lease-timing.csv").open("x") as lease, EvidenceWriter(args.out) as sink:
+        evidence = Evidence(sink, truth, events, decisions, contacts, frames, safety, timing,
+                            lease, args.out)
+        watchdog = VelocityWatchdog(vehicle.setpoint, control_timing=evidence.timing)
+        with drain_after_shutdown(watchdog, lambda: finish_evidence(watchdog, evidence)):
+            evidence.event("controller", "detector", args.detector)
+            evidence.event("controller", "land_handoff_height_m", LAND_HANDOFF_HEIGHT_M)
+            try:
+                if isinstance(observer, PerceptionWorker) and not observer.ready(timeout=5):
+                    raise RuntimeError("initial perception worker did not start")
+                run(gazebo, vehicle, observer, bridge, watchdog, evidence,
+                    limits["timeout_s"] + 1.0, args.blackout_s, args.inject_fault)
+            except Exception:
+                if (vehicle.armed and vehicle.mode == "OFFBOARD"
+                        and evidence.states.get(("controller", "phase")) != "passive_stream_loss"):
+                    watchdog.hold()
+                    if not sink.error:
+                        evidence.event("watchdog", "zero_velocity_on_abort", "true")
+                raise
 
 
 if __name__ == "__main__":

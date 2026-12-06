@@ -95,6 +95,10 @@ class ControlTiming:
         writer.writerow(["sim_time_s", "started_monotonic_s", "phase", "period_ms",
                          "active_ms", *(f"{stage}_ms" for stage in self.stages)])
         self.tick = None
+        self.progress = (None, None, None)
+
+    def start(self, stage, started, tick=None):
+        self.progress = (stage, started, self.tick if tick is None else tick)
 
     def begin(self, tick, sim_s, phase):
         self.flush(tick)
@@ -107,10 +111,12 @@ class ControlTiming:
         now = time.monotonic()
         self.durations[stage] = 1000 * (now - started)
         self.active_until = now
+        self.start("control", now)
 
     @contextmanager
     def measure(self, stage):
         started = time.monotonic()
+        self.start(stage, started)
         try:
             yield
         finally:
@@ -118,6 +124,7 @@ class ControlTiming:
 
     def finish(self):
         self.active_until = time.monotonic()
+        self.start("loop_wait", self.active_until)
 
     def flush(self, next_tick=None):
         if self.tick is None:

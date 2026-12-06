@@ -1,12 +1,17 @@
 from subprocess import Popen as subprocess_popen
 import sys
 from threading import Event
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from check_blackout import check
-from watchdog import DecisionBridge, VelocityWatchdog, frame_rejection, guidance_fault, is_current_frame
+from evidence_writer import ControlTiming
+from watchdog import (
+    DecisionBridge, VelocityWatchdog, drain_after_shutdown, frame_rejection, guidance_fault,
+    is_current_frame,
+)
 
 
 class DecisionBridgeTest(unittest.TestCase):
@@ -56,18 +61,87 @@ class VelocityWatchdogTest(unittest.TestCase):
     def test_stalled_producer_expires_downward_setpoint(self):
         commands = []
         held = Event()
+        timing = ControlTiming(SimpleNamespace(writerow=lambda row: None))
+        tick = time.monotonic()
+        timing.begin(tick, 0, "guidance")
 
         def send(*, velocity):
             commands.append(velocity)
             if velocity == (0, 0, 0):
                 held.set()
 
-        with VelocityWatchdog(send, lease_s=0.05) as watchdog:
-            watchdog.publish((0, 0, 0.32))
-            self.assertTrue(held.wait(1.0))
+        with VelocityWatchdog(send, lease_s=0.05,
+                              control_timing=timing) as watchdog:
+            with watchdog.condition:
+                watchdog.publish((0, 0, 0.32))
+                timing.start("injected_stall", time.monotonic())
+            expiry = watchdog.expirations.get(timeout=1.0)
+            self.assertTrue(held.is_set())
             with self.assertRaisesRegex(RuntimeError, "expired"):
                 watchdog.publish((0, 0, 0.32))
         self.assertEqual(commands, [(0, 0, 0.32), (0, 0, 0)])
+        self.assertEqual(expiry.cause, "execution_lease")
+        self.assertEqual(expiry.checked_by, "watchdog")
+        self.assertEqual(expiry.control_stage, "injected_stall")
+        self.assertEqual(expiry.control_tick_s, tick)
+        self.assertAlmostEqual(expiry.deadline_s - expiry.publish_started_s, 0.05)
+        self.assertLessEqual(expiry.publish_started_s, expiry.publish_returned_s)
+        self.assertLessEqual(expiry.publish_returned_s, expiry.stage_started_s)
+        self.assertLessEqual(expiry.stage_started_s, expiry.decision_s)
+        self.assertLessEqual(expiry.deadline_s, expiry.decision_s)
+        self.assertLessEqual(expiry.decision_s, expiry.zero_send_started_s)
+        self.assertLessEqual(expiry.zero_send_started_s, expiry.zero_send_returned_s)
+
+    def test_refresh_and_disarm_do_not_record_expirations(self):
+        commands = []
+        with VelocityWatchdog(lambda **command: commands.append(command["velocity"]),
+                              lease_s=2.0) as watchdog:
+            watchdog.publish((0, 0, 0.32))
+            watchdog.publish((0, 0, 0.16))
+            watchdog.disarm()
+        self.assertEqual(commands, [(0, 0, 0.32), (0, 0, 0.16)])
+        self.assertTrue(watchdog.expirations.empty())
+
+    def test_abort_can_drain_expiry_that_finishes_during_watchdog_shutdown(self):
+        sending_zero = Event()
+        release_zero = Event()
+        expirations = []
+
+        def send(*, velocity):
+            if velocity == (0, 0, 0):
+                sending_zero.set()
+                release_zero.wait(2.0)
+
+        class WatchdogWithPendingSend(VelocityWatchdog):
+            def __exit__(self, *args):
+                release_zero.set()
+                return super().__exit__(*args)
+
+        watchdog = WatchdogWithPendingSend(send, lease_s=0.01)
+
+        def drain():
+            self.assertFalse(watchdog.thread.is_alive())
+            expirations.append(watchdog.expirations.get_nowait())
+
+        with self.assertRaisesRegex(RuntimeError, "PX4 left Offboard"):
+            with drain_after_shutdown(watchdog, drain):
+                watchdog.publish((0, 0, 0.32))
+                self.assertTrue(sending_zero.wait(1.0))
+                raise RuntimeError("PX4 left Offboard")
+        self.assertEqual(expirations[0].cause, "execution_lease")
+
+    def test_expiry_ignores_stage_that_started_during_zero_send(self):
+        timing = ControlTiming(SimpleNamespace(writerow=lambda row: None))
+
+        def send(*, velocity):
+            if velocity == (0, 0, 0):
+                timing.start("later_stage", time.monotonic())
+
+        with VelocityWatchdog(send, lease_s=0.01, control_timing=timing) as watchdog:
+            watchdog.publish((0, 0, 0.32))
+            expiry = watchdog.expirations.get(timeout=1.0)
+        self.assertIsNone(expiry.control_stage)
+        self.assertIsNotNone(expiry.zero_send_returned_s)
 
     def test_px4_loss(self):
         vehicle = SimpleNamespace(armed=True, mode="OFFBOARD",
