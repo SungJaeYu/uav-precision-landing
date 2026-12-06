@@ -22,10 +22,169 @@ MASK_BITS = {"X": 0, "Y": 1, "Z": 2, "VX": 3, "VY": 4, "VZ": 5,
              "AX": 6, "AY": 7, "AZ": 8, "YAW": 10, "YAW_RATE": 11}
 MAVLINK = SimpleNamespace(
     MAV_FRAME_LOCAL_NED=1,
+    MAV_CMD_NAV_LAND=21,
+    MAV_CMD_DO_SET_MODE=176,
+    MAV_CMD_COMPONENT_ARM_DISARM=400,
+    MAV_CMD_SET_MESSAGE_INTERVAL=511,
+    MAV_MODE_FLAG_CUSTOM_MODE_ENABLED=1,
     **{f"POSITION_TARGET_TYPEMASK_{name}_IGNORE": 1 << bit
        for name, bit in MASK_BITS.items()},
 )
 VELOCITY_MASK = sum(1 << bit for name, bit in MASK_BITS.items() if not name.startswith("V"))
+POSITION_MASK = sum(1 << bit for name, bit in MASK_BITS.items() if name not in ("X", "Y", "Z"))
+
+
+class DepartureLockstepTest(unittest.TestCase):
+    def replay(self, disturbance, *, arm_confirmation_delay_ms=0, delayed_send_ms=None):
+        vehicle_type = load_vehicle()
+        vehicle = vehicle_type()
+        sink = vehicle.link.mav
+        clock = SimpleNamespace(ms=1000, wall_offset_s=0.0)
+        clock.monotonic = lambda: clock.ms / 1000 + clock.wall_offset_s
+        clock.time_ns = lambda: clock.ms * 1_000_000
+
+        def sleep(_):
+            clock.ms += 50
+
+        clock.sleep = sleep
+        vehicle.started = clock.monotonic()
+        watchdog = VelocityWatchdog(vehicle.setpoint)
+        gazebo = Mock(lock=Lock(), clock_ns=0, reset=False)
+        evidence = Mock(clock_ns=0, states={})
+        evidence.timing.measure.side_effect = lambda *_: nullcontext()
+        bridge = Mock()
+        outbound = []
+        mode = "POSCTL"
+        armed_ms = None
+        delay_injected = False
+
+        def command(target_system, target_component, code, confirmation, *params):
+            nonlocal mode, armed_ms
+            outbound.append((clock.ms, "command", (target_system, target_component,
+                                                     code, confirmation, *params)))
+            if code == MAVLINK.MAV_CMD_DO_SET_MODE:
+                mode = "OFFBOARD"
+            if code == MAVLINK.MAV_CMD_COMPONENT_ARM_DISARM and armed_ms is None:
+                armed_ms = clock.ms
+
+        def setpoint(*packet):
+            nonlocal delay_injected
+            outbound.append((clock.ms, "setpoint", packet))
+            if clock.ms == delayed_send_ms and not delay_injected:
+                clock.wall_offset_s += 0.55
+                delay_injected = True
+
+        def snapshot():
+            stamp = clock.time_ns()
+            gazebo.clock_ns = stamp
+            image = SimpleNamespace(run_id=1, epoch=0, frame_id=clock.ms, captured_ns=stamp)
+            return stamp, (image, clock.monotonic(), None), [], [], False, False
+
+        def poll(now, _event):
+            # ENU starting point east=-2 m, north=1 m, up=-0.5 m.
+            down, vz = 0.5, 0.0
+            north, vx = 1, 0.0
+            elapsed_ms = clock.ms - 1000
+            if disturbance == "persistent" or (disturbance == "late" and elapsed_ms < 20_000):
+                # Synthetic triangular estimate with a 0.75 m/s slope. The
+                # vehicle stays grounded. The late profile then resets to the
+                # settled reference and reports zero vertical velocity.
+                cycle_s = (elapsed_ms % 2000) / 1000
+                down += 0.75 * abs(1 - cycle_s)
+                vz = -0.75 if cycle_s < 1 else 0.75
+            since_arm_ms = None if armed_ms is None else clock.ms - armed_ms
+            armed = since_arm_ms is not None and since_arm_ms > arm_confirmation_delay_ms
+            if since_arm_ms is not None and not armed:
+                # A 0.1 m/s horizontal estimate drift while the reported state
+                # remains grounded. It must not affect the first ARM's target.
+                north += since_arm_ms / 10_000
+                vx = 0.1
+            if armed:
+                climb_s = max(0.0, (since_arm_ms - arm_confirmation_delay_ms - 50) / 1000)
+                down -= min(climb_s, 4.0)
+                vz = -1.0 if 0 < climb_s < 4.0 else 0.0
+            vehicle.position = SimpleNamespace(x=north, y=-2, z=down, vx=vx, vy=0, vz=vz,
+                                               time_boot_ms=clock.ms)
+            vehicle.mode = mode
+            vehicle.armed = armed
+            vehicle.landed = not armed or since_arm_ms - arm_confirmation_delay_ms <= 50
+            vehicle.attitude = ZERO
+            vehicle.received = dict.fromkeys(
+                ("HEARTBEAT", "LOCAL_POSITION_NED", "ATTITUDE", "EXTENDED_SYS_STATE"), now,
+            )
+            return True
+
+        sink.command_long_send.side_effect = command
+        sink.set_position_target_local_ned_send.side_effect = setpoint
+        gazebo.snapshot.side_effect = snapshot
+        vehicle.poll = poll
+        with (
+            load_mission() as mission,
+            patch.object(mission, "time", clock),
+            patch.dict(vehicle_type.setpoint.__globals__, time=clock, MAV=MAVLINK),
+            self.assertRaisesRegex(RuntimeError, "simulation deadline in (takeoff|approach)"),
+        ):
+            mission.run(gazebo, vehicle, None, bridge, watchdog, evidence, 28, 0, None,
+                        approach_offset_ne_m=(4, -2), takeoff_height_m=4)
+        bridge.decide.assert_not_called()
+        return outbound
+
+    def test_startup_estimate_blocks_arm_until_stationary_and_anchors_targets(self):
+        for profile, arm_ms, approach_ms in (
+            ("steady", 3550, 8150), ("persistent", None, None), ("late", 22_000, 26_600),
+        ):
+            with self.subTest(profile=profile):
+                trace = self.replay(profile)
+                self.assertEqual(trace, self.replay(profile))
+                arms = [entry for entry in trace if entry[1] == "command" and entry[2][2] == 400]
+                positions = [(stamp, packet[5:8]) for stamp, kind, packet in trace
+                             if kind == "setpoint" and packet[4] == POSITION_MASK]
+                for _, kind, packet in trace:
+                    if kind == "command":
+                        self.assertNotEqual(packet[2], MAVLINK.MAV_CMD_NAV_LAND)
+                    else:
+                        self.assertEqual(packet[1:4], (1, 1, MAVLINK.MAV_FRAME_LOCAL_NED))
+                        self.assertIn(packet[4], (POSITION_MASK, VELOCITY_MASK))
+                        if packet[4] == VELOCITY_MASK:
+                            self.assertEqual(packet[8:11], ZERO)
+                self.assertTrue(positions)
+                grounded_positions = [xyz for stamp, xyz in positions
+                                      if arm_ms is None or stamp < arm_ms]
+                self.assertTrue(grounded_positions)
+                self.assertEqual({xyz[:2] for xyz in grounded_positions}, {(1, -2)})
+                if arm_ms is None:
+                    self.assertEqual(arms, [])
+                    continue
+                self.assertEqual(arms, [(arm_ms, "command", (1, 1, 400, 0, 1, 0, 0, 0, 0, 0, 0))])
+                preceding = trace[trace.index(arms[0]) - 1]
+                self.assertEqual(preceding[:2], (arm_ms, "setpoint"))
+                self.assertEqual(preceding[2][4:8], (POSITION_MASK, 1, -2, -3.5))
+                self.assertEqual({xyz for stamp, xyz in positions if arm_ms <= stamp < approach_ms},
+                                 {(1, -2, -3.5)})
+                approach = [(stamp, xyz) for stamp, xyz in positions if stamp >= approach_ms]
+                self.assertEqual(approach[0], (approach_ms, (5, -4, -3.5)))
+                self.assertEqual({xyz for _, xyz in approach}, {(5, -4, -3.5)})
+
+    def test_delayed_arm_confirmation_keeps_targets_fixed_across_retry(self):
+        trace = self.replay("steady", arm_confirmation_delay_ms=1500)
+        arms = [stamp for stamp, kind, packet in trace if kind == "command"
+                and packet[2] == MAVLINK.MAV_CMD_COMPONENT_ARM_DISARM and packet[4] == 1]
+        self.assertEqual(arms, [3550, 4600])
+        targets = dict.fromkeys(packet[5:8] for stamp, kind, packet in trace
+                                if stamp >= arms[0] and kind == "setpoint"
+                                and packet[4] == POSITION_MASK)
+        self.assertEqual(list(targets), [(1, -2, -3.5), (5, -4, -3.5)])
+
+    def test_stale_arm_candidate_does_not_replace_warmup_target_or_skip_requalification(self):
+        trace = self.replay("late", delayed_send_ms=22_000)
+        arms = [stamp for stamp, kind, packet in trace if kind == "command"
+                and packet[2] == MAVLINK.MAV_CMD_COMPONENT_ARM_DISARM]
+        self.assertEqual(arms, [23_050])
+        positions = {stamp: packet[5:8] for stamp, kind, packet in trace
+                     if kind == "setpoint" and packet[4] == POSITION_MASK}
+        self.assertEqual(positions[22_000], (1, -2, -3.5))
+        self.assertEqual(positions[22_050], (1, -2, -2.75))
+        self.assertEqual(positions[23_050], (1, -2, -3.5))
 
 
 @dataclass(frozen=True)

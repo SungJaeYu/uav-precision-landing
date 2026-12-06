@@ -454,6 +454,17 @@ def approach_fault(vehicle, now):
     return None
 
 
+def departure_targets(position, takeoff_height_m, approach_offset_ne_m):
+    home = (position.x, position.y, position.z - takeoff_height_m)
+    approach = None
+    if approach_offset_ne_m != NO_APPROACH_OFFSET:
+        north, east = approach_offset_ne_m
+        approach = (home[0] + north, home[1] + east, home[2])
+    if not all(map(isfinite, home)) or (approach is not None and not all(map(isfinite, approach))):
+        raise RuntimeError("non-finite mission position target")
+    return home, approach
+
+
 def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blackout_s, injected_fault,
         *, approach_offset_ne_m=NO_APPROACH_OFFSET, takeoff_height_m=DEFAULT_TAKEOFF_HEIGHT_M):
     gazebo.on_observation_change = watchdog.clock_updated
@@ -600,17 +611,11 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
             continue
         position = vehicle.position
         if phase == "prepare" and now_ns and position and image and vehicle.landed is True:
-            home = (position.x, position.y, position.z - takeoff_height_m)
-            if approach_offset_ne_m != NO_APPROACH_OFFSET:
-                north, east = approach_offset_ne_m
-                approach = (home[0] + north, home[1] + east, home[2])
-            if not all(map(isfinite, home)) or (approach is not None and not all(map(isfinite, approach))):
-                raise RuntimeError("non-finite mission position target")
+            home, approach = departure_targets(position, takeoff_height_m, approach_offset_ne_m)
             warm_until = tick + 1.5
             phase = "takeoff"
             evidence.event("controller", "phase", phase)
         if phase == "takeoff":
-            vehicle.setpoint(position=home)
             checked_at = time.monotonic()
             fresh_telemetry = telemetry_freshness_fault(vehicle, checked_at) is None
             fresh_landed_state = landed_state_is_fresh(vehicle, checked_at)
@@ -624,12 +629,26 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
                         and hypot(position.vx, position.vy) < GROUND_MAX_HORIZONTAL_SPEED_M_S
                         and abs(position.vz) < TAKEOFF_MAX_VERTICAL_SPEED_M_S),
             )
-            if tick >= warm_until and tick - last_mission_command > 1 and fresh_telemetry:
+            command_due = tick >= warm_until and tick - last_mission_command > 1
+            arm_ready = command_due and vehicle.mode == "OFFBOARD" and ground_ready
+            target, transfer = home, approach
+            if arm_ready and not arm_requested:
+                # The warm-up stream can start before the ground estimate settles.
+                target, transfer = departure_targets(position, takeoff_height_m, approach_offset_ne_m)
+            vehicle.setpoint(position=target)
+            checked_at = time.monotonic()
+            fresh_telemetry = telemetry_freshness_fault(vehicle, checked_at) is None
+            fresh_landed_state = landed_state_is_fresh(vehicle, checked_at)
+            if not (fresh_telemetry and fresh_landed_state):
+                ground_settle.observe(position, received_s=vehicle.received["LOCAL_POSITION_NED"],
+                                      stable=False)
+            if command_due and fresh_telemetry:
                 if vehicle.mode != "OFFBOARD":
                     vehicle.offboard()
                     last_mission_command = tick
-                elif not vehicle.armed and ground_ready:
+                elif arm_ready and fresh_landed_state:
                     vehicle.arm()
+                    home, approach = target, transfer
                     arm_requested = True
                     last_mission_command = tick
             takeoff_stable = (
