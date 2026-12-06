@@ -3,8 +3,11 @@
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from math import atan, degrees
+from numbers import Integral
 
 import numpy as np
+
+from recorded_sensor_quality import Reason, Timestamp, capture_time_issue
 
 from .stereo import reconstruct, repeated_reference_score
 
@@ -33,8 +36,12 @@ class Limits:
     stereo_step_m: float = 0.01
     max_horizontal_offset_m: float = 0.001
     max_attitude_offset_rad: float = 0.001
+    max_depth_skew_ns: int = 0
 
     def __post_init__(self) -> None:
+        if (not isinstance(self.max_depth_skew_ns, Integral)
+                or isinstance(self.max_depth_skew_ns, bool) or self.max_depth_skew_ns < 0):
+            raise ValueError("max_depth_skew_ns must be a nonnegative integer nanosecond count")
         positive = (
             self.footprint_radius_m, self.max_slope_deg, self.max_relief_m,
             self.depth_error_m, self.min_coverage, self.max_gap_m,
@@ -161,6 +168,8 @@ def assess(
     surface_visible: bool = False,
     horizontal_offsets_m: np.ndarray | None = None,
     attitude_offsets_rad: np.ndarray | None = None,
+    rgb_reference_timestamp: Timestamp | None = None,
+    depth_timestamp: Timestamp | None = None,
 ) -> Report:
     """Assess a manually chosen disk in a stationary scene.
 
@@ -168,6 +177,8 @@ def assess(
     axes and independent camera height above a common datum. The only camera
     motion allowed is along that vertical axis. Frame zero is the reference.
     Aligned depth, if supplied, is reference-camera axial distance in metres.
+    Optional capture timestamps must be supplied together with depth and are
+    checked against the caller's maximum skew on the same timebase.
     Optional measured offsets quantify translation from the reference camera's
     horizontal position and rotation from the nominal common rectified nadir
     orientation. Offsets outside the model tolerance produce an unknown result.
@@ -179,6 +190,16 @@ def assess(
     reference_height = float(heights_m[0])
     mode = "rgb_depth" if depth_m is not None else "rgb_only"
     metrics = {"footprint_radius_m": float(limits.footprint_radius_m)}
+    if rgb_reference_timestamp is not None or depth_timestamp is not None:
+        if depth_m is None or rgb_reference_timestamp is None or depth_timestamp is None:
+            raise ValueError("depth timing requires depth_m and both capture timestamps")
+        timing_issue = capture_time_issue(
+            rgb_reference_timestamp, depth_timestamp, limits.max_depth_skew_ns
+        )
+        if timing_issue == Reason.INVALID_TIMESTAMP:
+            raise ValueError("capture timestamps require nonnegative integer nanoseconds and a timebase")
+        if timing_issue is not None:
+            return Report("unknown", mode, (f"depth_{timing_issue.value}",), metrics)
     pose_issues = []
     for offsets, dimensions, threshold, reason in (
         (horizontal_offsets_m, 2, limits.max_horizontal_offset_m, "nonvertical_camera_translation"),

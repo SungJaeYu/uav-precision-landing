@@ -11,6 +11,7 @@ from zipfile import BadZipFile
 
 import numpy as np
 
+from recorded_sensor_quality import Timestamp
 from site_assessment import Intrinsics, Limits, assess
 
 
@@ -22,6 +23,18 @@ class Recording:
     depth_m: np.ndarray | None
     horizontal_offsets_m: np.ndarray | None
     attitude_offsets_rad: np.ndarray | None
+    rgb_reference_timestamp: Timestamp | None = None
+    depth_timestamp: Timestamp | None = None
+
+
+def _capture_timestamp(archive, ns_key: str, timebase_key: str) -> Timestamp:
+    ns = archive[ns_key]
+    timebase = archive[timebase_key]
+    if ns.shape != () or ns.dtype.kind not in "iu" or ns.item() < 0:
+        raise ValueError(f"{ns_key} must be a nonnegative scalar integer nanosecond count")
+    if timebase.shape != () or timebase.dtype.kind != "U" or not timebase.item().strip():
+        raise ValueError(f"{timebase_key} must be a nonblank scalar Unicode string")
+    return Timestamp(ns.item(), timebase.item())
 
 
 def load_recording(path: Path) -> Recording:
@@ -35,6 +48,21 @@ def load_recording(path: Path) -> Recording:
         depth_m = archive["depth_m"] if "depth_m" in archive else None
         horizontal_offsets_m = archive.get("horizontal_offsets_m")
         attitude_offsets_rad = archive.get("attitude_offsets_rad")
+        rgb_reference_timestamp = depth_timestamp = None
+        timing_keys = {
+            "rgb_reference_timestamp_ns", "depth_timestamp_ns", "rgb_timebase", "depth_timebase",
+        }
+        provided_timing_keys = timing_keys.intersection(archive.files)
+        if provided_timing_keys:
+            if depth_m is None or provided_timing_keys != timing_keys:
+                raise ValueError(
+                    "depth timing requires depth_m, rgb_reference_timestamp_ns, "
+                    "depth_timestamp_ns, rgb_timebase and depth_timebase"
+                )
+            rgb_reference_timestamp = _capture_timestamp(
+                archive, "rgb_reference_timestamp_ns", "rgb_timebase"
+            )
+            depth_timestamp = _capture_timestamp(archive, "depth_timestamp_ns", "depth_timebase")
 
     if (
         frames.ndim != 4
@@ -66,6 +94,8 @@ def load_recording(path: Path) -> Recording:
         depth_m,
         horizontal_offsets_m,
         attitude_offsets_rad,
+        rgb_reference_timestamp,
+        depth_timestamp,
     )
 
 
@@ -132,6 +162,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="confirm that the support surface throughout the footprint is visible",
     )
+    parser.add_argument(
+        "--max-depth-skew-ns",
+        type=int,
+        default=0,
+        help="maximum absolute depth-to-reference capture skew in nanoseconds (default: 0)",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -139,6 +175,10 @@ def main(argv: list[str] | None = None) -> int:
         frames = recording.frames
         if not np.isfinite(args.footprint_radius_m) or args.footprint_radius_m <= 0:
             raise ValueError("--footprint-radius-m must be positive and finite")
+        limits = Limits(
+            footprint_radius_m=args.footprint_radius_m,
+            max_depth_skew_ns=args.max_depth_skew_ns,
+        )
         pixel = tuple(args.pixel) if args.pixel is not None else select_pixel(frames[0])
         if pixel is None:
             print("Selection cancelled.", file=sys.stderr)
@@ -151,11 +191,13 @@ def main(argv: list[str] | None = None) -> int:
             recording.heights_m,
             recording.intrinsics,
             pixel,
-            limits=Limits(footprint_radius_m=args.footprint_radius_m),
+            limits=limits,
             depth_m=recording.depth_m,
             surface_visible=args.surface_visible,
             horizontal_offsets_m=recording.horizontal_offsets_m,
             attitude_offsets_rad=recording.attitude_offsets_rad,
+            rgb_reference_timestamp=recording.rgb_reference_timestamp,
+            depth_timestamp=recording.depth_timestamp,
         )
         print(json.dumps({"click_xy": pixel, **report.to_dict()}, indent=2, allow_nan=False))
     except (BadZipFile, KeyError, OSError, RuntimeError, TypeError, ValueError) as error:

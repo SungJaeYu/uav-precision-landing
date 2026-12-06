@@ -45,7 +45,7 @@ RGB 보고서의 높은 관측 비율은 매칭이 성립한 영역을 나타냅
 
 ## 입력 파일
 
-NumPy의 `np.savez` 또는 `np.savez_compressed`로 생성한 숫자 배열 NPZ를 사용합니다.
+NumPy의 `np.savez` 또는 `np.savez_compressed`로 생성한 NPZ를 사용합니다.
 
 | 키 | 형태 | 의미 |
 | --- | --- | --- |
@@ -57,3 +57,19 @@ NumPy의 `np.savez` 또는 `np.savez_compressed`로 생성한 숫자 배열 NPZ�
 | `attitude_offsets_rad` | `(N, 3)`, 숫자, 선택 | 각 카메라의 하방 기준 roll·pitch 편차와 첫 프레임 기준 yaw 편차. 단위는 라디안입니다. |
 
 광축이 연직 하방을 향하고 영상 사이에 카메라 중심이 수직으로만 이동한 기록을 사용합니다. 프레임의 보정, 시각 대응, 자세 및 수평 이동 조건은 기록을 준비할 때 확인합니다. 오프셋 배열을 제공하면 수평 오프셋 0.001 m와 자세 오프셋 0.001 rad 기준을 검사합니다. 배열에 유한하지 않은 값이 있거나 해당 기준을 넘으면 `unknown`을 반환합니다. 깊이를 생략하면 여러 시점 간 영상 대응으로 지면 형상을 추정합니다. 모든 입력과 판정은 선택한 영상 영역에 대한 기록 검토용입니다.
+
+
+### 깊이 촬영 시각 확인
+
+깊이의 촬영 시각을 확인하려면 `depth_m`과 함께 아래 네 키를 제공합니다. 네 키가 모두 없는 기존 NPZ는 기록 준비 단계에서 시각이 맞춰졌다고 가정합니다.
+
+| 키 | 형태 | 의미 |
+| --- | --- | --- |
+| `rgb_reference_timestamp_ns` | 스칼라 비음수 정수 | 첫 RGB 프레임의 촬영 시각, 나노초 |
+| `depth_timestamp_ns` | 스칼라 비음수 정수 | 깊이 영상의 촬영 시각, 나노초 |
+| `rgb_timebase` | 스칼라 유니코드 문자열 | RGB 촬영 시계 식별자 |
+| `depth_timebase` | 스칼라 유니코드 문자열 | 깊이 촬영 시계 식별자 |
+
+두 시계 식별자는 비어 있지 않아야 합니다. 시계가 다르면 `depth_timebase_mismatch`, 두 시각의 절대 차이가 허용값을 초과하면 `depth_time_skew`와 함께 `unknown`을 반환합니다. 허용값과 정확히 같은 차이는 통과합니다. 보고서의 `rgb_depth` 모드는 깊이 평가 경로에서 시각 검사로 중단된 경우에도 표시됩니다. 일부 키만 제공하거나 배열의 값 또는 형식이 잘못되면 입력 오류입니다.
+
+CLI에서는 `--max-depth-skew-ns`, Python API에서는 `Limits(max_depth_skew_ns=…)`로 허용값을 비음수 정수 나노초 단위로 지정합니다. 기본값은 0이며 허용값은 호출자가 정합니다. Python API에는 `recorded_sensor_quality.Timestamp` 두 개를 `rgb_reference_timestamp`와 `depth_timestamp` 인자로 전달합니다. 이 검사는 기록에 선언한 두 촬영 시각을 비교합니다. 공간 보정과 RGB·자세·고도의 시각 대응은 기록 준비 단계에서 확인합니다.
