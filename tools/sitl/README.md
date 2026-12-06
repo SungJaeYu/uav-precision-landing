@@ -158,6 +158,12 @@ python3 tools/evaluate_landing.py --truth "$trial/truth.csv" \
   --config "$trial/acceptance.json"
 ```
 
+After a confirmed PX4 LAND handoff and a fresh on-ground report within the
+original mission window, the companion can spend up to five extra simulation
+seconds waiting for a fresh disarmed heartbeat. During this confirmation it
+sends no movement or mode-change requests. The touchdown evaluator still
+scores physical contact against the original 75-second limit.
+
 `control-timing.csv` records wall-clock loop periods and stage times alongside
 simulation timestamps. `capture.json` records capture integrity and dropped
 optional camera samples. Missing or incomplete integrity evidence prevents
@@ -245,6 +251,24 @@ An optional `--approach-offset-ne-m NORTH EAST` then moves to one supplied
 local waypoint at the takeoff altitude. The two waypoint numbers are in
 north/east order relative to the launch point. By default both are zero and
 the mission goes directly from takeoff to visual guidance.
+
+For a static launch, the mission streams the takeoff position during its
+existing warmup and may request OFFBOARD once warmup ends. Before requesting
+ARM, it requires 1 s of fresh, distinct PX4 position samples while PX4 reports
+ON_GROUND. The reported and position-derived horizontal speed and vertical
+speed magnitude must each stay below 0.15 m/s. The mission collects these samples
+during warmup and will not request ARM again once it has observed fresh airborne
+telemetry.
+
+Before starting the transfer or visual guidance, the mission holds the takeoff
+position until fresh airborne and OFFBOARD telemetry qualify, altitude is
+within 0.12 m of the target, and PX4 reports a vertical speed below 0.15 m/s
+in magnitude. These conditions must hold across 500 ms of PX4 uptime using
+distinct position samples observed by the mission loop. Gaps over 150 ms in
+PX4 uptime restart the dwell. The altitude change between adjacent samples
+must also imply a vertical speed below 0.15 m/s in magnitude. Repeated samples
+do not advance the dwell, and out-of-order samples restart it. The mission
+checks receive freshness against its existing host-clock telemetry leases.
 
 For the 12 m example, add these options **before** the Docker image name:
 

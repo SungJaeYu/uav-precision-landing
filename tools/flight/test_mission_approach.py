@@ -27,7 +27,7 @@ class MissionApproachTest(unittest.TestCase):
         rows = [
             (1, -2, 0.5),
             (1.2, -2, -3.5),  # takeoff must first settle at home
-            home,
+            *[home] * 11,
             (5, -3.85, -3.5),
             (5, -4, -3.35),
             (*approach, 0.12, 0.12, 0),
@@ -36,16 +36,53 @@ class MissionApproachTest(unittest.TestCase):
         ]
         evidence, vehicle, commands = self.run_mission(
             rows, approach_offset_ne_m=(4, -2), takeoff_height_m=4)
-        self.assertEqual(commands, [(i, call(position=home)) for i in range(3)]
-                         + [(i, call(position=approach)) for i in range(3, 7)])
-        self.assertEqual(evidence.phase_changes, [(0, "takeoff"), (2, "approach"), (7, "guidance")])
+        self.assertEqual(commands, [(i, call(position=home)) for i in range(13)]
+                         + [(i, call(position=approach)) for i in range(13, 17)])
+        self.assertEqual(evidence.phase_changes, [(0, "takeoff"), (12, "approach"), (17, "guidance")])
         self.assert_no_commands(vehicle)
+
+    def test_takeoff_waits_for_altitude_to_stop_changing(self):
+        rows = [(0, 0, 0), (0, 0, -2.70), (0, 0, -2.72), (0, 0, -2.74)]
+        rows += [(0, 0, -2.74)] * 10
+        evidence, _, _ = self.run_mission(rows)
+        self.assertEqual(evidence.phase_changes, [(0, "takeoff"), (13, "guidance")])
+
+    def test_takeoff_dwell_uses_px4_time_on_a_slow_host(self):
+        home = (0, 0, -2.8)
+        evidence, _, _ = self.run_mission(
+            [(0, 0, 0)] + [home] * 11, wall_interval_s=0.175, receive_age_s=0.175)
+        self.assertEqual(evidence.phase_changes, [(0, "takeoff"), (11, "guidance")])
+
+    def test_nonfinite_home_or_transfer_target_is_never_sent(self):
+        for initial, offset in (
+            ((float("nan"), 0, 0), (0, 0)),
+            ((1e308, 0, 0), (1e308, 0)),
+        ):
+            with self.subTest(initial=initial, offset=offset):
+                evidence, vehicle, commands = self.run_mission(
+                    [initial], stop=RuntimeError, fault="non-finite mission position target",
+                    approach_offset_ne_m=offset)
+                self.assertEqual(evidence.phase_changes, [])
+                self.assertEqual(commands, [])
+                self.assert_no_commands(vehicle)
+
+    def test_takeoff_restarts_dwell_after_stale_or_unknown_telemetry(self):
+        home = (0, 0, -2.8)
+        for state in (
+            {"stale": "LOCAL_POSITION_NED"},
+            {"stale": "EXTENDED_SYS_STATE"},
+            {"landed": None},
+        ):
+            with self.subTest(state=state):
+                evidence, _, _ = self.run_mission(
+                    [(0, 0, 0)] + [home] * 22, tick_overrides={11: state})
+                self.assertEqual(evidence.phase_changes, [(0, "takeoff"), (22, "guidance")])
 
     def test_default_enters_guidance_from_takeoff(self):
         home = (0, 0, -2.8)
-        evidence, vehicle, commands = self.run_mission([(0, 0, 0), home])
-        self.assertEqual(commands, [(0, call(position=home)), (1, call(position=home))])
-        self.assertEqual(evidence.phase_changes, [(0, "takeoff"), (1, "guidance")])
+        evidence, vehicle, commands = self.run_mission([(0, 0, 0)] + [home] * 11)
+        self.assertEqual(commands, [(i, call(position=home)) for i in range(12)])
+        self.assertEqual(evidence.phase_changes, [(0, "takeoff"), (11, "guidance")])
         self.assert_no_commands(vehicle)
 
     def test_approach_aborts_on_stale_or_revoked_telemetry(self):
@@ -60,20 +97,20 @@ class MissionApproachTest(unittest.TestCase):
             with self.subTest(fault=fault, override=override):
                 home = (0, 0, -2.8)
                 evidence, vehicle, commands = self.run_mission(
-                    [(0, 0, 0), home, (1, 0, -2.8), (4, 0, -2.8)],
+                    [(0, 0, 0)] + [home] * 11 + [(1, 0, -2.8), (4, 0, -2.8)],
                     stop=RuntimeError, fault=fault, override=override, approach_offset_ne_m=(4, 0))
-                self.assertEqual(evidence.phase_changes, [(0, "takeoff"), (1, "approach")])
-                self.assertEqual(commands[2:], [(2, call(position=(4, 0, -2.8)))]
-                                 + ([(3, call(velocity=(0, 0, 0)))] if neutral else []))
+                self.assertEqual(evidence.phase_changes, [(0, "takeoff"), (11, "approach")])
+                self.assertEqual(commands[12:], [(12, call(position=(4, 0, -2.8)))]
+                                 + ([(13, call(velocity=(0, 0, 0)))] if neutral else []))
                 self.assert_no_commands(vehicle)
 
     def test_transfer_send_checks_freshness_after_waiting_for_mavlink_lock(self):
         evidence, vehicle, commands = self.run_mission(
-            [(0, 0, 0), (0, 0, -2.8), (1, 0, -2.8)],
+            [(0, 0, 0)] + [(0, 0, -2.8)] * 11 + [(1, 0, -2.8)],
             stop=RuntimeError, fault="stale_px4_local_position", lock_delay=0.55,
             approach_offset_ne_m=(4, 0))
-        self.assertEqual(evidence.phase_changes, [(0, "takeoff"), (1, "approach")])
-        self.assertEqual(commands[-1], (2, call(velocity=(0, 0, 0))))
+        self.assertEqual(evidence.phase_changes, [(0, "takeoff"), (11, "approach")])
+        self.assertEqual(commands[-1], (12, call(velocity=(0, 0, 0))))
         packet = vehicle.link.mav.set_position_target_local_ned_send.call_args.args
         self.assertEqual(packet[3:11], (MAVLINK.MAV_FRAME_LOCAL_NED, VELOCITY_MASK, *(0,) * 6))
         self.assert_no_commands(vehicle)
@@ -82,14 +119,15 @@ class MissionApproachTest(unittest.TestCase):
         home = (0, 0, -2.8)
         approach = (4, 0, -2.8)
         evidence, _, _ = self.run_mission(
-            [(0, 0, 0), home, approach, approach, approach],
+            [(0, 0, 0)] + [home] * 11 + [approach] * 3,
             approach_offset_ne_m=(4, 0), entry_frame_check=True)
-        self.assertEqual(evidence.phase_changes, [(0, "takeoff"), (1, "approach"), (2, "guidance")])
+        self.assertEqual(evidence.phase_changes, [(0, "takeoff"), (11, "approach"), (12, "guidance")])
         reasons = [entry.args[0][3] for entry in evidence.decisions.writerow.call_args_list]
         self.assertEqual(reasons, ["awaiting_post_approach_image"] * 2)
 
     def run_mission(self, rows, *, stop=GuidanceStarted, fault=None, override=None,
-                    lock_delay=0, entry_frame_check=False, **options):
+                    lock_delay=0, entry_frame_check=False, wall_interval_s=0.05, receive_age_s=0,
+                    tick_overrides=None, **options):
         index = 0
         delayed_s = 0
         commands = []
@@ -97,9 +135,9 @@ class MissionApproachTest(unittest.TestCase):
         evidence.phase_changes = []
         evidence.timing.measure.side_effect = lambda *_: nullcontext()
         clock = Mock()
-        clock.monotonic.side_effect = lambda: 1 + index * 0.05 + delayed_s
+        clock.monotonic.side_effect = lambda: 1 + index * wall_interval_s + delayed_s
         clock.time_ns.return_value = 0
-        gazebo = Mock(lock=Lock())
+        gazebo = Mock(lock=Lock(), reset=False)
         vehicle_type = load_vehicle()
         vehicle = vehicle_type()
         vehicle.attitude = (0, 0, 0)
@@ -115,23 +153,27 @@ class MissionApproachTest(unittest.TestCase):
         def snapshot():
             stamp = (index + 1) * 50_000_000
             gazebo.clock_ns = stamp
-            capture = 175_000_000 if entry_frame_check and index == 3 else stamp
+            capture = 675_000_000 if entry_frame_check and index == 13 else stamp
             frame = SimpleNamespace(captured_ns=capture, run_id=1, epoch=0, frame_id=index + 1)
             return stamp, (frame, 0, None), [], [], False, False
 
         def poll(now, _event):
-            if entry_frame_check and index == 2:
+            if entry_frame_check and index == 12:
                 with gazebo.lock:
-                    gazebo.clock_ns = 175_000_000
-            state = override if override is not None and index == len(rows) - 1 else {}
+                    gazebo.clock_ns = 675_000_000
+            state = (tick_overrides or {}).get(index, {})
+            if override is not None and index == len(rows) - 1:
+                state = override
             xyz = rows[index]
             vehicle.position = SimpleNamespace(**dict(zip(
                 ("x", "y", "z", "vx", "vy", "vz"), xyz if len(xyz) == 6 else (*xyz, 0, 0, 0))))
+            vehicle.position.time_boot_ms = index * 50
             vehicle.mode = state.get("mode", "OFFBOARD")
             vehicle.armed = state.get("armed", index > 0)
             vehicle.landed = state.get("landed", index == 0)
             vehicle.received = dict.fromkeys(
-                ("HEARTBEAT", "LOCAL_POSITION_NED", "ATTITUDE", "EXTENDED_SYS_STATE"), now)
+                ("HEARTBEAT", "LOCAL_POSITION_NED", "ATTITUDE", "EXTENDED_SYS_STATE"),
+                now - receive_age_s)
             if "stale" in state:
                 vehicle.received[state["stale"]] = now - 4
             return True
@@ -156,8 +198,8 @@ class MissionApproachTest(unittest.TestCase):
 
         def observe(_observer, image, _attitude):
             if entry_frame_check:
-                self.assertEqual(index, 4)
-                self.assertEqual(image[0].captured_ns, 250_000_000)
+                self.assertEqual(index, 14)
+                self.assertEqual(image[0].captured_ns, 750_000_000)
                 raise GuidanceStarted
             return None, 0.0
 

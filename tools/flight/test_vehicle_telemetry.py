@@ -2,6 +2,7 @@ from contextlib import nullcontext
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import sys
+from threading import Lock
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -80,7 +81,7 @@ class VehicleTelemetryTest(unittest.TestCase):
         self.assertEqual(self.vehicle.link.recv_match.call_count, 1)
         self.assertEqual(self.vehicle.attitude, (1, 0, 0))
 
-    def test_undefined_landed_state_does_not_refresh_cached_airborne_status(self):
+    def test_undefined_landed_state_revokes_cached_airborne_status(self):
         extended = SimpleNamespace(**vars(attitude(0)))
         extended.get_type = lambda: "EXTENDED_SYS_STATE"
         extended.landed_state = 0
@@ -90,7 +91,7 @@ class VehicleTelemetryTest(unittest.TestCase):
         mav = SimpleNamespace(MAV_LANDED_STATE_UNDEFINED=0)
         with patch.dict(self.vehicle.poll.__globals__, MAV=mav):
             self.vehicle.poll(self.tick + 0.05, self.on_event)
-        self.assertIs(self.vehicle.landed, False)
+        self.assertIsNone(self.vehicle.landed)
         self.assertEqual(self.vehicle.received["EXTENDED_SYS_STATE"], self.tick - 1)
         self.on_event.assert_not_called()
 
@@ -140,7 +141,7 @@ class VehicleTelemetryTest(unittest.TestCase):
                 clock = Mock()
                 clock.monotonic.side_effect = lambda: 1 + tick * 0.05
                 clock.time_ns.side_effect = lambda: 1_000_000_000 + tick * 50_000_000
-                gazebo = Mock()
+                gazebo = Mock(lock=Lock(), clock_ns=0, reset=False)
                 gazebo.observation_current.side_effect = lambda *_: nullcontext(True)
                 evidence = Mock(clock_ns=0, states={})
                 evidence.timing.measure.side_effect = lambda *_: nullcontext()
@@ -156,16 +157,17 @@ class VehicleTelemetryTest(unittest.TestCase):
                     return now, (frame, clock.monotonic(), None), [], [], False, False
 
                 def poll(now, _):
-                    if tick == 4 or (persistent and tick >= 4):
+                    if tick == 14 or (persistent and tick >= 14):
                         return False
                     vehicle.position = SimpleNamespace(
                         x=0, y=0, z=0 if tick == 1 else -2.8, vx=0, vy=0, vz=0.1,
+                        time_boot_ms=tick * 50,
                     )
                     vehicle.mode = "OFFBOARD"
                     vehicle.armed = tick > 1
                     vehicle.landed = tick == 1
                     vehicle.received = {
-                        kind: now for kind in ("HEARTBEAT", "LOCAL_POSITION_NED", "ATTITUDE")
+                        kind: now for kind in ("HEARTBEAT", "LOCAL_POSITION_NED", "ATTITUDE", "EXTENDED_SYS_STATE")
                     }
                     return True
 
@@ -186,7 +188,7 @@ class VehicleTelemetryTest(unittest.TestCase):
                     error = "stale_px4_local_position" if persistent else "simulation deadline"
                     with self.assertRaisesRegex(RuntimeError, error):
                         mission.run(gazebo, vehicle, None, bridge, watchdog, evidence,
-                                    2 if persistent else 0.26, 0, None)
+                                    2 if persistent else 0.76, 0, None)
 
                 sent = [item.kwargs["velocity"] for item in vehicle.setpoint.call_args_list
                         if "velocity" in item.kwargs]
@@ -205,53 +207,104 @@ class VehicleTelemetryTest(unittest.TestCase):
 
     def test_prearm_commands_require_fresh_heartbeat_and_position(self):
         cases = (
-            ("HEARTBEAT", 2.5, "MANUAL", "offboard"),
-            ("LOCAL_POSITION_NED", 0.5, "OFFBOARD", "arm"),
-            ("LOCAL_POSITION_NED", None, "OFFBOARD", "arm"),
+            ("HEARTBEAT", 2.5, "MANUAL", [(31, "offboard"), (52, "arm")]),
+            ("LOCAL_POSITION_NED", 0.5, "OFFBOARD", [(51, "arm")]),
+            ("LOCAL_POSITION_NED", None, "OFFBOARD", [(51, "arm")]),
+            ("EXTENDED_SYS_STATE", 0.5, "OFFBOARD", [(51, "arm")]),
         )
-        for stale_kind, age, mode, expected_command in cases:
-            with self.subTest(stale_kind=stale_kind, age=age), load_mission() as mission:
-                tick = 0
-                clock = Mock()
-                clock.monotonic.side_effect = lambda: (10, 12, 12.1, 12.2)[tick]
-                gazebo = Mock()
-                vehicle = self.vehicle
-                vehicle.position = SimpleNamespace(x=0, y=0, z=0)
-                vehicle.mode, vehicle.armed, vehicle.landed = mode, False, True
-                vehicle.setpoint, vehicle.request_streams = Mock(), Mock()
-                commands = []
-                vehicle.offboard = lambda: commands.append((tick, "offboard"))
-                vehicle.arm = lambda: commands.append((tick, "arm"))
-                evidence = Mock(clock_ns=0)
-                evidence.timing.measure.side_effect = lambda *_: nullcontext()
+        for stale_kind, age, mode, expected in cases:
+            with self.subTest(stale_kind=stale_kind, age=age):
+                self.assertEqual(self.prearm_commands(mode, stale=(stale_kind, age)), expected)
 
-                def sleep(_):
-                    nonlocal tick
-                    tick += 1
+    def test_grounded_arm_waits_for_both_vertical_speed_checks(self):
+        for reported_vz, altitude_step, expected_tick in ((0.3, 0, 51), (0, 0.02, 50)):
+            with self.subTest(reported_vz=reported_vz, altitude_step=altitude_step):
+                self.assertEqual(self.prearm_commands(
+                    "OFFBOARD", reported_vz=reported_vz, altitude_step=altitude_step,
+                ), [(expected_tick, "arm")])
 
-                def snapshot():
-                    return (1 + tick) * 1_000_000_000, object(), [], [], False, False
+    def test_motion_defers_arm_but_not_offboard(self):
+        self.assertEqual(self.prearm_commands("MANUAL", reported_vz=0.3),
+                         [(30, "offboard"), (51, "arm")])
 
-                clock.sleep.side_effect = sleep
-                def poll(now, _):
-                    vehicle.received = {kind: now for kind in ("HEARTBEAT", "LOCAL_POSITION_NED")}
-                    if tick == 1:
-                        if age is None:
-                            del vehicle.received[stale_kind]
-                        else:
-                            vehicle.received[stale_kind] = now - age
-                    return True
+    def test_grounded_arm_waits_for_both_horizontal_speed_checks(self):
+        cases = (
+            ((0.12, 0.12), (0, 0), 51),
+            ((float("nan"), 0), (0, 0), 51),
+            ((0, 0), (0.006, 0.006), 50),
+        )
+        for reported_velocity, position_step, expected_tick in cases:
+            with self.subTest(reported_velocity=reported_velocity, position_step=position_step):
+                self.assertEqual(self.prearm_commands(
+                    "OFFBOARD", reported_horizontal=reported_velocity,
+                    horizontal_step=position_step,
+                ), [(expected_tick, "arm")])
 
-                gazebo.snapshot.side_effect = snapshot
-                vehicle.poll = poll
-                with (
-                    patch.object(mission, "time", clock),
-                    self.assertRaisesRegex(RuntimeError, "simulation deadline in takeoff"),
-                ):
-                    mission.run(gazebo, vehicle, None, Mock(), VelocityWatchdog(vehicle.setpoint),
-                                evidence, 2, 0, None)
+    def test_healthy_ground_warmup_keeps_original_arm_tick(self):
+        self.assertEqual(self.prearm_commands("OFFBOARD"), [(30, "arm")])
 
-                self.assertEqual(commands, [(2, expected_command)])
+    def test_mission_does_not_arm_again_after_confirmed_airborne(self):
+        self.assertEqual(self.prearm_commands("OFFBOARD", previously_airborne=True), [])
+
+    def prearm_commands(self, mode, *, stale=None, reported_vz=0, altitude_step=0,
+                        reported_horizontal=(0, 0), horizontal_step=(0, 0),
+                        previously_airborne=False):
+        tick = 0
+        clock = Mock()
+        clock.monotonic.side_effect = lambda: tick / 20
+        gazebo = Mock(lock=Lock(), clock_ns=0, reset=False)
+        vehicle = self.vehicle
+        vehicle.setpoint, vehicle.request_streams = Mock(), Mock()
+        commands = []
+
+        def offboard():
+            commands.append((tick, "offboard"))
+
+        def arm():
+            commands.append((tick, "arm"))
+
+        vehicle.offboard, vehicle.arm = offboard, arm
+        evidence = Mock(clock_ns=0)
+        evidence.timing.measure.side_effect = lambda *_: nullcontext()
+
+        def sleep(_):
+            nonlocal tick
+            tick += 1
+
+        def poll(now, _):
+            x, y = horizontal_step if tick >= 30 else (0, 0)
+            vx, vy = reported_horizontal if tick == 30 else (0, 0)
+            vehicle.position = SimpleNamespace(
+                x=x, y=y, z=altitude_step if tick >= 30 else 0, vx=vx, vy=vy,
+                vz=reported_vz if tick == 30 else 0, time_boot_ms=tick * 50,
+            )
+            vehicle.mode = mode
+            if commands and mode == "MANUAL":
+                vehicle.mode = "OFFBOARD"
+            vehicle.armed = (any(command == "arm" for _, command in commands)
+                             or (previously_airborne and tick == 15))
+            vehicle.landed = not (previously_airborne and tick == 15)
+            vehicle.received = dict.fromkeys(
+                ("HEARTBEAT", "LOCAL_POSITION_NED", "EXTENDED_SYS_STATE"), now)
+            if tick == 30 and stale is not None:
+                kind, age = stale
+                if age is None:
+                    del vehicle.received[kind]
+                else:
+                    vehicle.received[kind] = now - age
+            return True
+
+        clock.sleep.side_effect = sleep
+        gazebo.snapshot.side_effect = lambda: ((1 + tick) * 50_000_000, object(), [], [], False, False)
+        vehicle.poll = poll
+        with (
+            load_mission() as mission,
+            patch.object(mission, "time", clock),
+            self.assertRaisesRegex(RuntimeError, "simulation deadline in takeoff"),
+        ):
+            mission.run(gazebo, vehicle, None, Mock(), VelocityWatchdog(vehicle.setpoint),
+                        evidence, 3, 0, None)
+        return commands
 
     def test_guidance_and_land_recheck_telemetry_after_the_tick(self):
         for phase in ("velocity", "land", "held_velocity"):
@@ -276,7 +329,7 @@ class VehicleTelemetryTest(unittest.TestCase):
         tick = 0
         delay = 0.0
         held_deadline = None
-        wall_time = 10.0
+        wall_time = 9.5
 
         def sleep(_):
             nonlocal wall_time
@@ -310,7 +363,7 @@ class VehicleTelemetryTest(unittest.TestCase):
         vehicle.setpoint = setpoint
         vehicle.land = Mock(side_effect=land)
         watchdog = VelocityWatchdog(vehicle.setpoint, lease_s=5)
-        gazebo = Mock()
+        gazebo = Mock(lock=Lock(), clock_ns=0, reset=False)
         gazebo.observation_current.side_effect = lambda *_: nullcontext(True)
         evidence = Mock(clock_ns=0, states={})
         evidence.timing.measure.side_effect = lambda *_: nullcontext()
@@ -318,7 +371,7 @@ class VehicleTelemetryTest(unittest.TestCase):
         def snapshot():
             nonlocal tick, held_deadline
             tick += 1
-            if phase == "held_velocity" and tick == 4:
+            if phase == "held_velocity" and tick == 14:
                 held_deadline = watchdog.observation_deadline
                 watchdog._expire_due(clock.monotonic(), "watchdog")
             now_ns = clock.time_ns()
@@ -327,12 +380,12 @@ class VehicleTelemetryTest(unittest.TestCase):
 
         def poll(now, _event):
             vehicle.position = SimpleNamespace(x=0, y=0, z=0 if tick == 1 else -2.8,
-                                               vx=0, vy=0, vz=0.1)
+                                               vx=0, vy=0, vz=0.1, time_boot_ms=tick * 50)
             vehicle.mode = "OFFBOARD"
             vehicle.armed = tick > 1
             vehicle.landed = tick == 1
-            vehicle.received = dict.fromkeys(("HEARTBEAT", "LOCAL_POSITION_NED", "ATTITUDE"), now)
-            if tick == 3 and stale_kind:
+            vehicle.received = dict.fromkeys(("HEARTBEAT", "LOCAL_POSITION_NED", "ATTITUDE", "EXTENDED_SYS_STATE"), now)
+            if tick == 13 and stale_kind:
                 vehicle.received[stale_kind] = now - age
             return True
 
@@ -343,7 +396,7 @@ class VehicleTelemetryTest(unittest.TestCase):
 
         def decide(*_):
             nonlocal delay
-            if phase == "velocity" and tick == 3:
+            if phase == "velocity" and tick == 13:
                 delay = 0.02
             return "Descend", "1", "centered"
 
@@ -358,7 +411,7 @@ class VehicleTelemetryTest(unittest.TestCase):
             patch.object(mission, "LAND_HANDOFF_MIN_DISTINCT_FRAMES", 1),
             self.assertRaisesRegex(RuntimeError, "simulation deadline"),
         ):
-            mission.run(gazebo, vehicle, None, bridge, watchdog, evidence, 0.11, 0, None)
+            mission.run(gazebo, vehicle, None, bridge, watchdog, evidence, 0.61, 0, None)
         if phase == "land":
             vehicle.land.assert_called_once()
         return velocities, land_commands, held_deadline

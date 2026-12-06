@@ -67,19 +67,29 @@ class WatchdogTicks:
 @unittest.skipUnless(BRIDGE, "run via the landing_lockstep CTest target")
 class LandingLockstepTest(unittest.TestCase):
     def replay(self, frames, *, stall=False):
+        # Prepend 500 ms of distinct takeoff positions before the original
+        # first guidance frame. Keep its capture time and replay tick number.
+        prepare_ms = frames[1].now_ms - 550
+        prepare = SceneTick(prepare_ms, frames[0].frame_id, prepare_ms, wall_advance_ms=50)
+        settle = [SceneTick(stamp, None, None, wall_advance_ms=50)
+                  for stamp in range(prepare_ms + 50, frames[1].now_ms, 50)]
+        # Keep the guidance wall clock at its original values so the
+        # watchdog test still exercises the exact floating-point lease boundary.
+        wall_start_ms = frames[0].wall_advance_ms - 50 * (1 + len(settle))
+        frames = [prepare, *settle, *frames[1:]]
         vehicle_type = load_vehicle()
         vehicle = vehicle_type()
         sink = vehicle.link.mav
         vehicle.request_streams = Mock()
         vehicle.land = Mock()
-        clock = SimpleNamespace(wall_ms=0, sensor_ms=0, tick=0)
+        clock = SimpleNamespace(wall_ms=wall_start_ms, sensor_ms=0, tick=0)
         clock.monotonic = lambda: clock.wall_ms / 1000
         clock.time_ns = lambda: clock.wall_ms * 1_000_000
         vehicle.started = clock.monotonic()
         packets = []
         stalled_ticks = []
         sink.set_position_target_local_ned_send.side_effect = (
-            lambda *args: packets.append((clock.tick, args))
+            lambda *args: packets.append((clock.tick - len(settle), args))
         )
         watchdog = VelocityWatchdog(vehicle.setpoint, lease_s=5.0 if stall else 0.20)
         worker = WatchdogTicks(watchdog)
@@ -119,12 +129,13 @@ class LandingLockstepTest(unittest.TestCase):
         def poll(now, _event):
             vehicle.position = SimpleNamespace(
                 x=0, y=0, z=0 if clock.tick == 1 else -2.8, vx=0, vy=0, vz=0.1,
+                time_boot_ms=clock.sensor_ms,
             )
             vehicle.mode = "OFFBOARD"
             vehicle.armed = clock.tick > 1
             vehicle.landed = clock.tick == 1
             vehicle.attitude = ZERO
-            vehicle.received = dict.fromkeys(("HEARTBEAT", "LOCAL_POSITION_NED", "ATTITUDE"), now)
+            vehicle.received = dict.fromkeys(("HEARTBEAT", "LOCAL_POSITION_NED", "ATTITUDE", "EXTENDED_SYS_STATE"), now)
             return True
 
         def observe(_observer, image, _attitude):
@@ -156,7 +167,7 @@ class LandingLockstepTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, (
                 "companion velocity intent expired" if stall else "simulation deadline"
             )):
-                mission.run(gazebo, vehicle, None, bridge, watchdog, evidence, 1.0, 0,
+                mission.run(gazebo, vehicle, None, bridge, watchdog, evidence, 1.55, 0,
                             "stalled_guidance" if stall else None)
 
         vehicle.land.assert_not_called()

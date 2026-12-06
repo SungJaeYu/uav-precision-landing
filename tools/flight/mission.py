@@ -28,7 +28,10 @@ from camera_weather import (
 )
 from geometry import CAMERA_MOUNT_DOWN_M, velocity_request
 from evidence_writer import ControlTiming, EvidenceWriter
-from handoff import LandingDwell, retry_land_due
+from handoff import (
+    GROUND_MAX_HORIZONTAL_SPEED_M_S, TAKEOFF_MAX_VERTICAL_SPEED_M_S, LandingDwell,
+    TakeoffSettle, retry_land_due,
+)
 from perception_worker import PerceptionWorker, create_detector
 from scene import CAMERA_TOPIC, PAD_CONTACT_TOPIC, ROOT, VEHICLE, WORLD
 from vehicle import Vehicle
@@ -54,6 +57,9 @@ LAND_HANDOFF_DWELL_NS = 300_000_000
 LAND_HANDOFF_MIN_DISTINCT_FRAMES = 3
 ATTITUDE_LIFETIME_S = 0.2
 AIRBORNE_STATE_LIFETIME_S = 0.5
+DISARM_CONFIRMATION_GRACE_S = 5.0
+PX4_LAND_MODES = ("LAND", "AUTO_LAND")
+GROUND_SETTLE_DWELL_MS = 1000
 BLACKOUT_MIN_DESCENT_SPEED_M_S = 0.12
 DEFAULT_TAKEOFF_HEIGHT_M = 2.8
 NO_APPROACH_OFFSET = (0.0, 0.0)
@@ -411,12 +417,16 @@ def transfer_arrived(position, target):
             and hypot(position.vx, position.vy) < 0.15 and abs(position.vz) < 0.15)
 
 
+def landed_state_is_fresh(vehicle, now):
+    landed_received = vehicle.received.get("EXTENDED_SYS_STATE", float("-inf"))
+    return vehicle.landed is not None and now - landed_received < AIRBORNE_STATE_LIFETIME_S
+
+
 def approach_fault(vehicle, now):
     fault = guidance_fault(vehicle, now)
     if fault:
         return fault
-    landed_received = vehicle.received.get("EXTENDED_SYS_STATE", float("-inf"))
-    if vehicle.landed is not False or now - landed_received >= AIRBORNE_STATE_LIFETIME_S:
+    if vehicle.landed is not False or not landed_state_is_fresh(vehicle, now):
         return "px4_airborne_state_lost"
     return None
 
@@ -439,6 +449,9 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
     landing_dwell = LandingDwell(
         LAND_HANDOFF_DWELL_NS, LAND_HANDOFF_MIN_DISTINCT_FRAMES, OBSERVATION_LIFETIME_NS,
     )
+    ground_settle = TakeoffSettle(duration_ms=GROUND_SETTLE_DWELL_MS, check_horizontal=True)
+    takeoff_settle = TakeoffSettle()
+    confirmed_airborne = False
     was_airborne = False
     land_handoff_requested_s = None
     land_handoff_observed = False
@@ -490,18 +503,39 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
             if contacts_after_takeoff:
                 evidence.contacts.writerows(contacts_after_takeoff)
                 evidence.event("gazebo", "pad_contact", "true")
-        if "HEARTBEAT" in vehicle.received and tick - last_stream_request >= 5:
-            vehicle.request_streams()
-            last_stream_request = tick
-        if started_ns is not None and (now_ns - started_ns) / NANOSECONDS > max_sim_s:
+        # Polling can span the deadline or a Gazebo reset. Recheck before
+        # refreshing streams or dispatching any phase commands.
+        with gazebo.lock:
+            deadline_clock_ns = max(now_ns, gazebo.clock_ns)
+            clock_reset = gazebo.reset
+        if clock_reset:
+            evidence.event("gazebo", "reset", "true")
+            raise RuntimeError("Gazebo clock reset")
+        sim_limit_s = max_sim_s
+        if phase == "confirm_disarm":
+            sim_limit_s += DISARM_CONFIRMATION_GRACE_S
+        if started_ns is not None and (deadline_clock_ns - started_ns) / NANOSECONDS > sim_limit_s:
             reached_deadline = True
             if blackout_start_ns is not None and not blackout_recovered and vehicle.position:
                 evidence.event("controller", "blackout_end_px4_time_boot_ms",
                                vehicle.position.time_boot_ms)
             break
+        if (phase != "confirm_disarm" and "HEARTBEAT" in vehicle.received
+                and tick - last_stream_request >= 5):
+            vehicle.request_streams()
+            last_stream_request = tick
         if phase in ("prepare", "takeoff", "approach") and telemetry_ready:
             telemetry_ready = telemetry_freshness_fault(vehicle, time.monotonic()) is None
         if not telemetry_ready:
+            if phase == "confirm_disarm":
+                evidence.event("controller", "disarm_confirmation_abort", "telemetry_unavailable")
+                raise RuntimeError("telemetry_unavailable")
+            if phase == "takeoff":
+                for settle in (ground_settle, takeoff_settle):
+                    settle.observe(
+                        vehicle.position, received_s=vehicle.received.get("LOCAL_POSITION_NED"),
+                        stable=False,
+                    )
             if phase == "guidance":
                 sent_neutral = False
                 if vehicle.mode == "OFFBOARD" and vehicle.armed:
@@ -533,7 +567,7 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
             if phase in ("approach", "guidance") or (phase == "takeoff" and arm_requested):
                 fault = guidance_fault(vehicle, time.monotonic())
                 waiting_for_arm_or_land = phase == "takeoff" or (
-                    land_handoff_requested_s is not None and vehicle.mode in ("LAND", "AUTO_LAND")
+                    land_handoff_requested_s is not None and vehicle.mode in PX4_LAND_MODES
                 )
                 if fault and not (fault == "px4_left_offboard" and waiting_for_arm_or_land):
                     evidence.event("watchdog", "guidance_abort", fault)
@@ -547,23 +581,44 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
             if approach_offset_ne_m != NO_APPROACH_OFFSET:
                 north, east = approach_offset_ne_m
                 approach = (home[0] + north, home[1] + east, home[2])
+            if not all(map(isfinite, home)) or (approach is not None and not all(map(isfinite, approach))):
+                raise RuntimeError("non-finite mission position target")
             warm_until = tick + 1.5
             phase = "takeoff"
             evidence.event("controller", "phase", phase)
         if phase == "takeoff":
             vehicle.setpoint(position=home)
-            if (tick >= warm_until and tick - last_mission_command > 1
-                    and telemetry_freshness_fault(vehicle, time.monotonic()) is None):
+            checked_at = time.monotonic()
+            fresh_telemetry = telemetry_freshness_fault(vehicle, checked_at) is None
+            fresh_landed_state = landed_state_is_fresh(vehicle, checked_at)
+            if fresh_telemetry and fresh_landed_state and vehicle.landed is False:
+                confirmed_airborne = True
+            ground_ready = ground_settle.observe(
+                position, received_s=vehicle.received["LOCAL_POSITION_NED"],
+                stable=(not confirmed_airborne and not vehicle.armed and fresh_telemetry
+                        and fresh_landed_state and vehicle.landed is True
+                        and all(map(isfinite, (position.x, position.y, position.z)))
+                        and hypot(position.vx, position.vy) < GROUND_MAX_HORIZONTAL_SPEED_M_S
+                        and abs(position.vz) < TAKEOFF_MAX_VERTICAL_SPEED_M_S),
+            )
+            if tick >= warm_until and tick - last_mission_command > 1 and fresh_telemetry:
                 if vehicle.mode != "OFFBOARD":
                     vehicle.offboard()
-                elif not vehicle.armed:
+                    last_mission_command = tick
+                elif not vehicle.armed and ground_ready:
                     vehicle.arm()
                     arm_requested = True
-                last_mission_command = tick
-            if (vehicle.armed and vehicle.mode == "OFFBOARD" and vehicle.landed is False
-                    and abs(position.z - home[2]) < 0.12 and abs(position.vz) < 0.15
-                    and (approach is None or (transfer_arrived(position, home)
-                                              and approach_fault(vehicle, time.monotonic()) is None))):
+                    last_mission_command = tick
+            takeoff_stable = (
+                approach_fault(vehicle, checked_at) is None
+                and abs(position.z - home[2]) < 0.12
+                and abs(position.vz) < TAKEOFF_MAX_VERTICAL_SPEED_M_S
+                and (approach is None or transfer_arrived(position, home))
+            )
+            if takeoff_settle.observe(
+                position, received_s=vehicle.received["LOCAL_POSITION_NED"],
+                stable=takeoff_stable,
+            ):
                 was_airborne = True
                 phase = "approach" if approach is not None else "guidance"
                 evidence.event("controller", "phase", phase)
@@ -606,7 +661,7 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
                 evidence.event("watchdog", "stream_loss_capture_complete", "true")
                 return
         if (phase == "guidance" and land_handoff_requested_s is not None
-                and vehicle.mode in ("LAND", "AUTO_LAND")):
+                and vehicle.mode in PX4_LAND_MODES):
             watchdog.disarm()
             phase = "land"
             evidence.event("controller", "phase", phase)
@@ -827,13 +882,27 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
                     last_observation = None
                     landing_dwell.observe(capture_ns, stable=False)
         if phase == "land":
-            land_handoff_observed |= vehicle.mode in ("LAND", "AUTO_LAND")
-            if land_handoff_observed and was_airborne and vehicle.landed is True and not vehicle.armed:
-                evidence.event("controller", "phase", "finished")
-                return
+            heartbeat_received = vehicle.received.get("HEARTBEAT", float("-inf"))
+            landed_received = vehicle.received.get("EXTENDED_SYS_STATE", float("-inf"))
+            current = time.monotonic()
+            fresh_heartbeat = (land_handoff_requested_s < heartbeat_received
+                               and current < telemetry_deadlines(vehicle)[0])
+            land_mode = vehicle.mode in PX4_LAND_MODES
+            land_handoff_observed |= fresh_heartbeat and land_mode
+            if (was_airborne and land_handoff_observed and fresh_heartbeat
+                    and (land_mode or not vehicle.armed) and vehicle.landed is True
+                    and land_handoff_requested_s < landed_received
+                    and current - landed_received < AIRBORNE_STATE_LIFETIME_S):
+                # Polling may span the cutoff. Check the clock again before
+                # authorizing any observation time beyond the normal deadline.
+                with gazebo.lock:
+                    observed_ns = max(now_ns, gazebo.clock_ns)
+                    if not gazebo.reset and (observed_ns - started_ns) / NANOSECONDS <= max_sim_s:
+                        phase = "confirm_disarm"
+                if phase == "confirm_disarm":
+                    evidence.event("controller", "phase", phase)
             if vehicle.mode == "OFFBOARD" and vehicle.armed and tick > land_handoff_requested_s:
                 vehicle.setpoint(velocity=(0, 0, 0))
-                heartbeat_received = vehicle.received.get("HEARTBEAT", float("-inf"))
                 if not land_handoff_observed and retry_land_due(
                     tick, land_handoff_requested_s, heartbeat_received,
                 ):
@@ -842,6 +911,26 @@ def run(gazebo, vehicle, observer, bridge, watchdog, evidence, max_sim_s, blacko
                     landing_dwell.observe(None, stable=False)
                     phase = "guidance"
                     evidence.event("controller", "phase", phase)
+        if phase == "confirm_disarm":
+            current = time.monotonic()
+            landed_received = vehicle.received.get("EXTENDED_SYS_STATE", float("-inf"))
+            fault = None
+            if watchdog.expired:
+                fault = "companion velocity intent expired"
+            elif current >= telemetry_deadlines(vehicle)[0]:
+                fault = "stale_px4_heartbeat"
+            elif vehicle.armed and vehicle.mode not in PX4_LAND_MODES:
+                fault = "px4_left_land"
+            elif current - landed_received >= AIRBORNE_STATE_LIFETIME_S:
+                fault = "stale_px4_landed_state"
+            elif vehicle.landed is not True:
+                fault = "px4_landing_state_revoked"
+            if fault:
+                evidence.event("controller", "disarm_confirmation_abort", fault)
+                raise RuntimeError(fault)
+            if not vehicle.armed:
+                evidence.event("controller", "phase", "finished")
+                return
         evidence.timing.finish()
         time.sleep(max(0.0, 0.05 - (time.monotonic() - tick)))
     raise RuntimeError(f"{'simulation' if reached_deadline else 'wall-clock'} deadline in {phase}")

@@ -69,6 +69,7 @@ class Vehicle:
             kind = message.get_type()
             if (kind == "EXTENDED_SYS_STATE"
                     and message.landed_state == MAV.MAV_LANDED_STATE_UNDEFINED):
+                self.landed = None
                 continue
             # The UDP receiver has no arrival timestamps. Use the earlier poll
             # boundary so delayed processing cannot give buffered data a new lease.
